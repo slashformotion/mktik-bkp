@@ -1,0 +1,97 @@
+.TH MKTIK-BKP 1 "2026-12-05" "mktik-bkp @VERSION@" "User Commands"
+.SH NAME
+mktik-bkp \- back up MikroTik RouterOS configurations over SSH
+.SH SYNOPSIS
+.B mktik-bkp
+.RB [ \-c
+.IR path ]
+.RB [ \-v ]
+.RB [ \-n ]
+.SH DESCRIPTION
+.B mktik-bkp
+is a one\-shot utility that backs up MikroTik RouterOS configurations.
+It reads a TOML configuration file that contains no secret values (only
+paths to files that contain them), connects to each router over SSH
+with public key authentication, runs the
+.I export
+command, saves the resulting
+.I \&.rsc
+file under the router's output directory as
+.IB <timestamp> .rsc ,
+and prunes old backups so that only the newest
+.I keep
+generations remain.
+.PP
+Routers are independent: a failure on one router does not stop the
+others. The program is not a daemon; it is meant to be driven by a
+systemd timer (see the
+.B mktik\-bkp.timer
+systemd unit shipped with the source).
+.SH OPTIONS
+.TP
+.BR \-c " " \fIpath\fR
+Path to the configuration file.
+Default:
+.IR /etc/mktik-bkp/mktik-bkp.toml .
+.TP
+.B \-v
+Verbose logging: emit debug level messages on standard error.
+.TP
+.B \-n
+Dry run: connect to every router and run the export, but write
+nothing to disk. The command that would have been saved is reported
+with its size.
+.TP
+.B \-h
+Print a usage summary and exit.
+.SH EXIT STATUS
+.TP
+.B 0
+All routers were backed up successfully (or skipped in dry\-run mode).
+.TP
+.B 1
+Configuration error: the configuration file is missing, unparsable or
+invalid, or the known_hosts file is missing or unparsable. Nothing was
+run.
+.TP
+.B 2
+One or more routers failed. Routers that could be backed up may have
+succeeded.
+.SH FILES
+.TP
+.I /etc/mktik-bkp/mktik-bkp.toml
+Default configuration file, see
+.BR mktik-bkp.toml (5).
+.TP
+.I /etc/ssh/ssh_known_hosts
+Default known_hosts file used to verify router host keys. Add a host
+key with
+.BR ssh-keyscan (1):
+.B ssh-keyscan \-H 192.168.88.1 >> /etc/ssh/ssh_known_hosts
+.SH LOGGING
+All logging goes to standard error via Go's
+.B log/slog
+in text format. Each line is time\-stamped and carries the router
+name, host, output path and byte count where applicable. Secrets are
+never logged.
+.SH EXAMPLES
+.TP
+Run a backup using the default configuration:
+.B mktik-bkp
+.TP
+Test a new configuration without writing anything:
+.B mktik-bkp \-c ./mktik-bkp.toml \-n
+.SH SEE ALSO
+.BR mktik-bkp.toml (5),
+.BR ssh-keyscan (1),
+.BR systemd.timer (5)
+.SH BUGS
+The
+.I \&.rsc
+export is only restorable on devices running the same (or a
+compatible) RouterOS version, and with
+.B show_sensitive
+enabled it contains passwords; keep the output directory private.
+Report bugs at
+.UR https://github.com/slashformotion/mktik-bkp
+.UE .

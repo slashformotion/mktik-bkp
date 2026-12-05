@@ -1,0 +1,213 @@
+// Package config loads and validates the mktik-bkp TOML configuration.
+//
+// The configuration file itself contains no secret values: paths to files
+// that contain them (SSH keys, passphrases, passwords) are fine, the
+// contents of those files are never part of the config.
+package config
+
+import (
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/BurntSushi/toml"
+)
+
+// Duration wraps time.Duration so it can be expressed in TOML as a
+// string such as "60s" or "5m".
+type Duration time.Duration
+
+func (d *Duration) UnmarshalText(b []byte) error {
+	v, err := time.ParseDuration(string(b))
+	if err != nil {
+		return err
+	}
+	*d = Duration(v)
+	return nil
+}
+
+func (d Duration) String() string { return time.Duration(d).String() }
+
+// Router describes a single MikroTik device to back up.
+type Router struct {
+	// Name is a unique human readable identifier for the router.
+	Name string `toml:"name"`
+	// Host is the router's address, optionally with a port: "192.168.88.1"
+	// or "192.168.88.1:22".
+	Host string `toml:"host"`
+	// OutputDir is where this router's backups are written. Required.
+	OutputDir string `toml:"output_dir"`
+	// User is the SSH user on the router. Not a secret.
+	User string `toml:"user"`
+	// SSHKeyFile is the path to an OpenSSH private key. Required.
+	SSHKeyFile string `toml:"ssh_key_file"`
+	// PassphraseFile is the path to a file holding the private key's
+	// passphrase. Optional.
+	PassphraseFile string `toml:"passphrase_file"`
+	// Keep overrides the global backup.keep for this router.
+	// Zero means "use the global value".
+	Keep int `toml:"keep"`
+	// ShowSensitive overrides the global backup.show_sensitive for
+	// this router. Nil means "use the global value".
+	ShowSensitive *bool `toml:"show_sensitive"`
+}
+
+// Backup holds global backup settings.
+type Backup struct {
+	// Keep is the number of backup generations to keep per router.
+	Keep int `toml:"keep"`
+	// Timeout is the per-router timeout for the whole SSH session,
+	// including the export command. Default 60s.
+	Timeout Duration `toml:"timeout"`
+	// KnownHosts is the path to the known_hosts file used to verify the
+	// routers' host keys. Empty means the default list.
+	KnownHosts string `toml:"known_hosts"`
+	// ShowSensitive runs "export show-sensitive" instead of plain
+	// "export". Without it RouterOS omits passwords from the export.
+	ShowSensitive bool `toml:"show_sensitive"`
+}
+
+// Config is the whole configuration file.
+type Config struct {
+	Routers []Router `toml:"routers"`
+	Backup  Backup   `toml:"backup"`
+}
+
+const (
+	defaultKeep    = 10
+	defaultTimeout = 60 * time.Second
+)
+
+// Defaults for KnownHosts when the config leaves it unset.
+var defaultKnownHosts = []string{"/etc/ssh/ssh_known_hosts"}
+
+// Load reads the TOML file at path, applies defaults and validates it.
+func Load(path string) (*Config, error) {
+	var cfg Config
+	if _, err := toml.DecodeFile(path, &cfg); err != nil {
+		return nil, fmt.Errorf("reading config %s: %w", path, err)
+	}
+	if err := cfg.validate(); err != nil {
+		return nil, fmt.Errorf("invalid config %s: %w", path, err)
+	}
+	return &cfg, nil
+}
+
+func (c *Config) validate() error {
+	if len(c.Routers) == 0 {
+		return fmt.Errorf("no [[routers]] defined")
+	}
+	if c.Backup.Keep == 0 {
+		c.Backup.Keep = defaultKeep
+	}
+	if c.Backup.Keep < 1 {
+		return fmt.Errorf("backup.keep must be >= 1, got %d", c.Backup.Keep)
+	}
+	if c.Backup.Timeout == 0 {
+		c.Backup.Timeout = Duration(defaultTimeout)
+	}
+	if c.Backup.Timeout < 0 {
+		return fmt.Errorf("backup.timeout must be positive")
+	}
+	seen := make(map[string]bool, len(c.Routers))
+	for i, r := range c.Routers {
+		if err := r.validate(i); err != nil {
+			return err
+		}
+		if seen[r.Name] {
+			return fmt.Errorf("routers[%d]: duplicate name %q", i, r.Name)
+		}
+		seen[r.Name] = true
+	}
+	return nil
+}
+
+func (r *Router) validate(i int) error {
+	pre := fmt.Sprintf("routers[%d]", i)
+	if r.Name == "" {
+		return fmt.Errorf("%s: name is required", pre)
+	}
+	if r.Host == "" {
+		return fmt.Errorf("%s (%s): host is required", pre, r.Name)
+	}
+	if r.OutputDir == "" {
+		return fmt.Errorf("%s (%s): output_dir is required", pre, r.Name)
+	}
+	if r.User == "" {
+		return fmt.Errorf("%s (%s): user is required", pre, r.Name)
+	}
+	if r.Keep < 0 {
+		return fmt.Errorf("%s (%s): keep must be >= 0 (0 means use the global value)", pre, r.Name)
+	}
+	if r.SSHKeyFile == "" {
+		return fmt.Errorf("%s (%s): ssh_key_file is required", pre, r.Name)
+	}
+	for path, what := range map[string]string{
+		r.SSHKeyFile:     "ssh_key_file",
+		r.PassphraseFile: "passphrase_file",
+	} {
+		if path == "" {
+			continue
+		}
+		if _, err := os.Stat(path); err != nil {
+			return fmt.Errorf("%s (%s): %s is unreadable: %w", pre, r.Name, what, err)
+		}
+	}
+	return nil
+}
+
+// SecretFiles returns the secret file paths referenced by the config,
+// for pre-flight checks and logging.
+func (r *Router) SecretFiles() []string {
+	var out []string
+	for _, p := range []string{r.SSHKeyFile, r.PassphraseFile} {
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// EffectiveKeep returns the number of backups to keep for this router,
+// applying the global default when the router does not override it.
+func (r *Router) EffectiveKeep(global int) int {
+	if r.Keep != 0 {
+		return r.Keep
+	}
+	return global
+}
+
+// EffectiveShowSensitive returns whether to run "export
+// show-sensitive" for this router, applying the global default when
+// the router does not override it.
+func (r *Router) EffectiveShowSensitive(global bool) bool {
+	if r.ShowSensitive != nil {
+		return *r.ShowSensitive
+	}
+	return global
+}
+
+// readSecretFile reads the file and strips trailing newlines. Only
+// newline characters are trimmed: anything else may be meaningful.
+func readSecretFile(path string) ([]byte, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", path, err)
+	}
+	for len(b) > 0 && (b[len(b)-1] == '\n' || b[len(b)-1] == '\r') {
+		b = b[:len(b)-1]
+	}
+	return b, nil
+}
+
+// ReadPassphrase returns the passphrase from the referenced file.
+func ReadPassphrase(path string) ([]byte, error) { return readSecretFile(path) }
+
+// KnownHostsFiles returns the known_hosts files to use for host key
+// verification: the configured one, or the system default.
+func (c *Config) KnownHostsFiles() []string {
+	if c.Backup.KnownHosts != "" {
+		return []string{c.Backup.KnownHosts}
+	}
+	return defaultKnownHosts
+}

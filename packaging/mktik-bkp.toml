@@ -1,0 +1,30 @@
+# /etc/mktik-bkp/mktik-bkp.toml
+#
+# No secret values belong in this file: only paths to files that
+# contain them. The contents of those files are never logged.
+
+[[routers]]
+name = "home-rbx"
+host = "192.168.88.1"
+user = "backup"
+output_dir = "/var/lib/mktik-bkp/home-rbx"
+ssh_key_file = "/etc/mktik-bkp/keys/home-rbx"
+# passphrase_file = "/etc/mktik-bkp/keys/home-rbx.pass"
+# keep = 10
+
+[[routers]]
+name = "cabin-hex"
+host = "10.10.0.2:22"
+user = "backup"
+output_dir = "/var/lib/mktik-bkp/cabin-hex"
+ssh_key_file = "/etc/mktik-bkp/keys/cabin-hex"
+# show_sensitive = false   # per-router override of the global value
+
+[backup]
+keep = 10
+timeout = "60s"
+# known_hosts = "/etc/mktik-bkp/known_hosts"
+# With show_sensitive = true the export contains passwords too
+# ("export show-sensitive"); keep it true so the backup is complete,
+# but make sure the output directory is only readable by root.
+show_sensitive = true

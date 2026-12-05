@@ -1,0 +1,169 @@
+// Package backup writes exported configurations to disk and rotates
+// old generations.
+package backup
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Result describes one successful save.
+type Result struct {
+	Path   string
+	Bytes  int
+	Kept   int  // files kept after rotation (including the new one)
+	Pruned int  // files removed by rotation
+	DryRun bool // nothing was written
+}
+
+const suffix = ".rsc"
+
+// Save writes content into dir as a timestamped .rsc file, then keeps
+// only the newest keep files of that directory. The write is atomic:
+// a temp file is written, fsynced and renamed into place so rotation
+// can never see a partial file.
+func Save(dir string, content []byte, keep int, dryRun bool) (*Result, error) {
+	if keep < 1 {
+		return nil, fmt.Errorf("keep must be >= 1, got %d", keep)
+	}
+	res := &Result{Bytes: len(content), Kept: keep, DryRun: dryRun}
+
+	if dryRun {
+		res.Path = filepath.Join(dir, time.Now().Format("2006-01-02T150405")+suffix)
+		return res, nil
+	}
+
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("creating %s: %w", dir, err)
+	}
+
+	path := uniquePath(dir)
+	tmp := filepath.Join(dir, ".tmp-"+filepath.Base(path))
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("creating temp file: %w", err)
+	}
+	if _, err := f.Write(content); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return nil, fmt.Errorf("writing %s: %w", tmp, err)
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return nil, fmt.Errorf("syncing %s: %w", tmp, err)
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return nil, fmt.Errorf("closing %s: %w", tmp, err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return nil, fmt.Errorf("renaming %s to %s: %w", tmp, path, err)
+	}
+
+	res.Path = path
+	pruned, kept, err := rotate(dir, keep)
+	if err != nil {
+		// The save itself succeeded; rotation is best-effort.
+		return res, fmt.Errorf("rotating %s: %w", dir, err)
+	}
+	res.Pruned = pruned
+	res.Kept = kept
+	return res, nil
+}
+
+// uniquePath returns a timestamp-based path that does not collide with
+// an existing file (append .N when two exports land in the same
+// second).
+func uniquePath(dir string) string {
+	base := time.Now().Format("2006-01-02T150405")
+	for i := 0; ; i++ {
+		name := base
+		if i > 0 {
+			name = fmt.Sprintf("%s.%d", base, i)
+		}
+		path := filepath.Join(dir, name+suffix)
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			return path
+		}
+	}
+}
+
+// rotate removes all but the newest keep .rsc files in dir.
+func rotate(dir string, keep int) (pruned, kept int, err error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0, 0, fmt.Errorf("listing %s: %w", dir, err)
+	}
+
+	type gen struct {
+		name string
+		ts   string
+		idx  int
+	}
+	var files []gen
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), suffix) {
+			continue
+		}
+		name := e.Name()
+		ts, idx := splitGen(name)
+		files = append(files, gen{name, ts, idx})
+	}
+	if len(files) <= keep {
+		return 0, len(files), nil
+	}
+	// Newest first: compare the timestamp, then the collision index.
+	// Lexical order alone would rank "...T150405.1" before
+	// "...T150405", wrongly treating a newer file as older.
+	sort.Slice(files, func(a, b int) bool {
+		x, y := files[a], files[b]
+		if x.ts != y.ts {
+			return x.ts > y.ts
+		}
+		return x.idx > y.idx
+	})
+
+	for _, f := range files[keep:] {
+		if err := os.Remove(filepath.Join(dir, f.name)); err != nil {
+			slog.Warn("failed to remove old backup", "file", f.name, "err", err)
+			continue
+		}
+		pruned++
+	}
+	return pruned, len(files) - pruned, nil
+}
+
+// splitGen splits "2006-01-02T150405.rsc" or the same-second collision
+// form "2006-01-02T150405.1.rsc" into timestamp and index.
+func splitGen(name string) (ts string, idx int) {
+	s := strings.TrimSuffix(name, suffix)
+	if i := strings.LastIndex(s, "."); i >= 0 && isDigits(s[i+1:]) {
+		ts = s[:i]
+		n, err := strconv.Atoi(s[i+1:])
+		if err == nil {
+			return ts, n
+		}
+	}
+	return s, 0
+}
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}

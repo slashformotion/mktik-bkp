@@ -1,0 +1,38 @@
+[Unit]
+Description=MikroTik configuration backup (mktik-bkp)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/mktik-bkp -c /etc/mktik-bkp/mktik-bkp.toml
+
+# Hardening. ReadWritePaths must list every output_dir defined in the
+# config (or their common parent, as below).
+DynamicUser=yes
+ReadWritePaths=/var/lib/mktik-bkp
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+# If the SSH keys under /etc/mktik-bkp/keys are only readable by a
+# dedicated user or group, add it here, for example:
+# DynamicUser=yes
+# SupplementaryGroups=mktik-bkp-keys

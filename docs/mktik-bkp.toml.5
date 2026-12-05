@@ -1,0 +1,122 @@
+.TH MKTIK-BKP.TOML 5 "2026-12-05" "mktik-bkp @VERSION@" "File Formats"
+.SH NAME
+mktik-bkp.toml \- configuration file for mktik-bkp
+.SH DESCRIPTION
+The configuration file is TOML. It contains no secret values: only
+paths to files that contain them. The contents of those files are
+read at run time and are never logged.
+.SH FILE FORMAT
+Two table types are recognised: the
+.B [[routers]]
+array of tables, one entry per MikroTik device, and the
+.B [backup]
+table with global settings.
+.SS THE [[routers]] ARRAY
+.TP
+.B name
+.I string,
+required. Unique human readable identifier of the router. Used in log
+messages and to name the systemd unit, never to connect.
+.TP
+.B host
+.I string,
+required. The address to connect to, either
+.B host
+or
+.BR "host:port " (default port 22).
+IPv6 literals work with or without brackets.
+.TP
+.B user
+.I string,
+required. The SSH user on the router. A dedicated, restricted user is
+recommended; a
+.I read
+group user is sufficient to run
+.IR export .
+.TP
+.B output_dir
+.IR string ", required."
+Directory where this router's backups are written, one
+.B <timestamp>.rsc
+file per run. Created with mode 0700 if missing. Rotation applies
+independently per directory, so a network mount is fine.
+.TP
+.B ssh_key_file
+.IR string ", required."
+Path to an OpenSSH private key used to authenticate.
+.TP
+.B passphrase_file
+.IR string ", optional."
+Path to a file whose contents are the passphrase protecting
+.BR ssh_key_file .
+The file's trailing newlines are trimmed; every other byte is used
+verbatim.
+.TP
+.B keep
+.IR integer ", optional."
+Overrides the global
+.B backup.keep
+for this router. A value of 0 means use the global value.
+.SS THE [backup] TABLE
+.TP
+.B keep
+.I integer,
+defaults to 10. Number of newest
+.I \&.rsc
+files to keep per router directory after each run; older ones are
+deleted.
+.TP
+.B timeout
+.IR string ", defaults to \"60s\"."
+Per\-router budget for the whole SSH session, including the export
+command. Valid units are Go duration strings: "30s", "5m", ...
+.TP
+.B show_sensitive
+.I bool,
+defaults to false. When true the command
+.I export show-sensitive
+is run instead of plain
+.IR export ,
+so the backup contains passwords too. This is required for a complete,
+restorable backup, but then the output directory must stay private.
+This is the global value; a
+.B show_sensitive
+entry in a
+.B [[routers]]
+table overrides it for that router.
+.TP
+.B known_hosts
+.IR string ", optional."
+Path to the known_hosts file used to verify router host keys.
+Default:
+.IR /etc/ssh/ssh_known_hosts .
+Host keys are verified strictly; a router whose key is unknown fails.
+.SH EXAMPLE
+.EX
+[[routers]]
+name = "home\-rbx"
+host = "192.168.88.1"
+user = "backup"
+output_dir = "/var/lib/mktik\-bkp/home\-rbx"
+ssh_key_file = "/etc/mktik\-bkp/keys/home\-rbx"
+
+[[routers]]
+name = "cabin\-hex"
+host = "10.10.0.2:22"
+user = "backup"
+output_dir = "/mnt/nas/backups/cabin\-hex"
+ssh_key_file = "/etc/mktik\-bkp/keys/cabin\-hex"
+passphrase_file = "/etc/mktik\-bkp/keys/cabin\-hex.pass"
+keep = 3
+
+[backup]
+keep = 10
+timeout = "60s"
+show_sensitive = true
+.EE
+.SH SEE ALSO
+.BR mktik-bkp (1)
+.SH BUGS
+Report bugs at
+.UR https://github.com/slashformotion/mktik-bkp
+.UE .
