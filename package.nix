@@ -9,7 +9,7 @@ buildGoModule rec {
 
   src = lib.cleanSource ./.;
 
-  vendorHash = "sha256-dXrEshxX1emfJECGQlj5CW1PBNwbOcxxKQie6ke1xn0=";
+  vendorHash = "sha256-1J2sGRbaus/bJvE7KLB5uVp/AUKYxsq3mZfn7nC3ih8=";
 
   subPackages = [ "cmd/mktik-bkp" ];
 
