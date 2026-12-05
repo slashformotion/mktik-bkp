@@ -162,6 +162,8 @@ func TestValidationErrors(t *testing.T) {
 
 	cases := map[string]string{
 		"missing name":         strings.Replace(valid, `name = "home"`, "", 1),
+		"bad name":             strings.Replace(valid, `name = "home"`, `name = "bad/name"`, 1),
+		"bracketed name":       strings.Replace(valid, `name = "home"`, `name = "[home]"`, 1),
 		"missing host":         strings.Replace(valid, `host = "192.168.88.1"`, "", 1),
 		"missing out":          strings.Replace(valid, `output_dir = "/var/lib/mktik-bkp/home"`, "", 1),
 		"missing user":         strings.Replace(valid, `user = "backup"`, "", 1),

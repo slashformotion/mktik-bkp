@@ -16,7 +16,14 @@ table with global settings.
 .B name
 .I string,
 required. Unique human readable identifier of the router. Used in log
-messages and to name the systemd unit, never to connect.
+messages and to name the systemd unit, never to connect. It is also
+the backup filename prefix, so it must be filename-safe: only
+letters, digits,
+.BR \&. ,
+.B _
+and
+.B -
+are allowed.
 .TP
 .B host
 .I string,
@@ -37,7 +44,7 @@ group user is sufficient to run
 .B output_dir
 .IR string ", required."
 Directory where this router's backups are written, one
-.B <timestamp>.rsc
+.BI < name >_< timestamp >.rsc
 file per run. Created with mode 0700 if missing. Rotation applies
 independently per directory, so a network mount is fine. The directory
 must be unique to this router: sharing one between two routers makes

@@ -102,7 +102,7 @@ func runRouter(logger *slog.Logger, cfg *config.Config, i int, dryRun bool) erro
 		return err
 	}
 
-	res, err := backup.Save(r.OutputDir, content, r.EffectiveKeep(cfg.Backup.Keep), dryRun)
+	res, err := backup.Save(r.OutputDir, r.Name, content, r.EffectiveKeep(cfg.Backup.Keep), dryRun)
 	if err != nil {
 		return err
 	}

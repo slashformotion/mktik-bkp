@@ -8,6 +8,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -127,10 +128,18 @@ func (c *Config) validate() error {
 	return nil
 }
 
+// nameRe restricts Router.Name to characters that are safe and
+// unambiguous in a filename: the name becomes the backup filename
+// prefix, "home_2026-01-02T150405.rsc".
+var nameRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
 func (r *Router) validate(i int) error {
 	pre := fmt.Sprintf("routers[%d]", i)
 	if r.Name == "" {
 		return fmt.Errorf("%s: name is required", pre)
+	}
+	if !nameRe.MatchString(r.Name) {
+		return fmt.Errorf("%s (%s): name must only contain letters, digits, '.', '_' and '-' (it is used as the backup filename prefix)", pre, r.Name)
 	}
 	if r.Host == "" {
 		return fmt.Errorf("%s (%s): host is required", pre, r.Name)

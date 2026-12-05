@@ -25,18 +25,23 @@ type Result struct {
 
 const suffix = ".rsc"
 
-// Save writes content into dir as a timestamped .rsc file, then keeps
-// only the newest keep files of that directory. The write is atomic:
-// a temp file is written, fsynced and renamed into place so rotation
-// can never see a partial file.
-func Save(dir string, content []byte, keep int, dryRun bool) (*Result, error) {
+// Save writes content into dir as a timestamped .rsc file named
+// "<routerName>_<timestamp>.rsc", then keeps only the newest keep
+// files of that directory. The write is atomic: a temp file is
+// written, fsynced and renamed into place so rotation can never see a
+// partial file.
+//
+// routerName becomes part of the filename, so the config validates
+// that it is filename-safe (letters, digits, '.', '_', '-').
+func Save(dir, routerName string, content []byte, keep int, dryRun bool) (*Result, error) {
 	if keep < 1 {
 		return nil, fmt.Errorf("keep must be >= 1, got %d", keep)
 	}
+	prefix := routerName + "_"
 	res := &Result{Bytes: len(content), Kept: keep, DryRun: dryRun}
 
 	if dryRun {
-		res.Path = filepath.Join(dir, time.Now().Format("2006-01-02T150405")+suffix)
+		res.Path = filepath.Join(dir, prefix+time.Now().Format("2006-01-02T150405")+suffix)
 		return res, nil
 	}
 
@@ -44,7 +49,7 @@ func Save(dir string, content []byte, keep int, dryRun bool) (*Result, error) {
 		return nil, fmt.Errorf("creating %s: %w", dir, err)
 	}
 
-	path := uniquePath(dir)
+	path := uniquePath(dir, prefix)
 	// The temp file must never look like a backup generation: a
 	// leftover from a crashed run would otherwise count towards the
 	// keep limit or even be served as a backup.
@@ -86,8 +91,8 @@ func Save(dir string, content []byte, keep int, dryRun bool) (*Result, error) {
 // uniquePath returns a timestamp-based path that does not collide with
 // an existing file (append .N when two exports land in the same
 // second).
-func uniquePath(dir string) string {
-	base := time.Now().Format("2006-01-02T150405")
+func uniquePath(dir, prefix string) string {
+	base := prefix + time.Now().Format("2006-01-02T150405")
 	for i := 0; ; i++ {
 		name := base
 		if i > 0 {
@@ -151,11 +156,13 @@ func rotate(dir string, keep int) (pruned, kept int, err error) {
 	return pruned, len(files) - pruned, nil
 }
 
-// genRe matches exactly the names Save produces:
-// "2006-01-02T150405.rsc" or the same-second collision form
-// "2006-01-02T150405.42.rsc". Anything else is not a backup
-// generation, even if it ends in .rsc.
-var genRe = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2}T\d{6})(?:\.(\d+))?\.rsc$`)
+// genRe matches exactly the names Save produces, optionally prefixed
+// with "<routerName>_":
+// "2006-01-02T150405.rsc" or "home_2006-01-02T150405.42.rsc".
+// The prefix charset mirrors config.Router's name validation. The
+// prefix is optional so files saved before the prefix existed keep
+// rotating.
+var genRe = regexp.MustCompile(`^(?:[A-Za-z0-9._-]+_)?(\d{4}-\d{2}-\d{2}T\d{6})(?:\.(\d+))?\.rsc$`)
 
 // parseGeneration splits a backup filename into timestamp and
 // same-second collision index. ok is false for foreign files, temp

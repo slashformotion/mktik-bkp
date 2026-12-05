@@ -11,7 +11,7 @@ or any other scheduler.
    paths to files that contain them (nix-sops friendly).
 2. For each router, connect over SSH with public key auth, run
    `export` (or `export show-sensitive`), and save the result to
-   `<output_dir>/<timestamp>.rsc`.
+   `<output_dir>/<router_name>_<timestamp>.rsc`.
 3. Prune old backups, keeping the newest `keep` files per router
    directory.
 4. Exit codes: `0` on success, `1` on configuration error, `2` if any

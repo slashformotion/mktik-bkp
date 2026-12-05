@@ -27,12 +27,15 @@ func TestSaveAndRotate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res, err := Save(dir, []byte(sample), 3, false)
+	res, err := Save(dir, "home", []byte(sample), 3, false)
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
 	if res.Path == "" || !strings.HasSuffix(res.Path, ".rsc") {
 		t.Errorf("unexpected path %q", res.Path)
+	}
+	if !strings.Contains(filepath.Base(res.Path), "home_") {
+		t.Errorf("path %q must be prefixed with the router name", res.Path)
 	}
 	if res.Bytes != len(sample) {
 		t.Errorf("Bytes = %d, want %d", res.Bytes, len(sample))
@@ -96,9 +99,14 @@ func TestSameSecondCollisionSortsCorrectly(t *testing.T) {
 
 func TestParseGeneration(t *testing.T) {
 	cases := map[string][3]any{
+		// Unprefixed (files saved before the name prefix existed).
 		"2026-01-02T150405.rsc":    {"2026-01-02T150405", 0, true},
 		"2026-01-02T150405.1.rsc":  {"2026-01-02T150405", 1, true},
 		"2026-01-02T150405.42.rsc": {"2026-01-02T150405", 42, true},
+		// Router-name prefixed.
+		"home_2026-01-02T150405.rsc":       {"2026-01-02T150405", 0, true},
+		"cabin-hex_2026-01-02T150405.rsc":  {"2026-01-02T150405", 0, true},
+		"rbx.500i_2026-01-02T150405.2.rsc": {"2026-01-02T150405", 2, true},
 		// Not generations: rotation must ignore these even though
 		// some of them end in .rsc.
 		"import-2025.rsc":            {"", 0, false},
@@ -113,6 +121,31 @@ func TestParseGeneration(t *testing.T) {
 		if ok != want[2].(bool) || (ok && (ts != want[0].(string) || idx != want[1].(int))) {
 			t.Errorf("parseGeneration(%q) = (%q, %d, %v), want %v", name, ts, idx, ok, want)
 		}
+	}
+}
+
+// Prefixed and unprefixed generations must rank together by timestamp,
+// so directories that predate the prefix rotate correctly.
+func TestRotationRanksPrefixedFiles(t *testing.T) {
+	dir := t.TempDir()
+	files := []string{
+		"home_2026-01-03T000000.rsc", // newest
+		"2026-01-02T000000.rsc",      // old, unprefixed
+	}
+	for _, f := range files {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte(sample), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pruned, kept, err := rotate(dir, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pruned != 1 || kept != 1 {
+		t.Fatalf("pruned=%d kept=%d, want 1/1", pruned, kept)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "home_2026-01-03T000000.rsc")); err != nil {
+		t.Errorf("newest (prefixed) file was pruned: %v", err)
 	}
 }
 
@@ -143,14 +176,14 @@ func TestRotationIgnoresForeignFiles(t *testing.T) {
 }
 
 func TestKeepTooSmall(t *testing.T) {
-	if _, err := Save(t.TempDir(), []byte(sample), 0, false); err == nil {
+	if _, err := Save(t.TempDir(), "home", []byte(sample), 0, false); err == nil {
 		t.Error("expected error for keep=0")
 	}
 }
 
 func TestDryRunWritesNothing(t *testing.T) {
 	dir := t.TempDir()
-	res, err := Save(dir, []byte(sample), 3, true)
+	res, err := Save(dir, "home", []byte(sample), 3, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +229,7 @@ func TestStaleTempFileIsIgnoredByRotation(t *testing.T) {
 // leave exactly one .rsc file and nothing else.
 func TestSaveLeavesNoTempFileBehind(t *testing.T) {
 	dir := t.TempDir()
-	res, err := Save(dir, []byte(sample), 2, false)
+	res, err := Save(dir, "home", []byte(sample), 2, false)
 	if err != nil {
 		t.Fatal(err)
 	}
