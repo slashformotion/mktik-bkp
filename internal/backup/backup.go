@@ -45,7 +45,10 @@ func Save(dir string, content []byte, keep int, dryRun bool) (*Result, error) {
 	}
 
 	path := uniquePath(dir)
-	tmp := filepath.Join(dir, ".tmp-"+filepath.Base(path))
+	// The temp file must never look like a backup generation: a
+	// leftover from a crashed run would otherwise count towards the
+	// keep limit or even be served as a backup.
+	tmp := filepath.Join(dir, ".tmp-"+filepath.Base(path)+".tmp")
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("creating temp file: %w", err)

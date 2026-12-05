@@ -165,3 +165,52 @@ func TestDryRunWritesNothing(t *testing.T) {
 		t.Errorf("dry run wrote %d entries, want 0", len(entries))
 	}
 }
+
+// A temp file left behind by a crashed run must neither count as a
+// generation nor be treated as a valid backup.
+func TestStaleTempFileIsIgnoredByRotation(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"2026-01-01T000000.rsc", "2026-01-02T000000.rsc"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte(sample), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stale := filepath.Join(dir, ".tmp-2026-01-02T150405.1.rsc.tmp")
+	if err := os.WriteFile(stale, []byte("half-written"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	pruned, kept, err := rotate(dir, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pruned != 0 || kept != 2 {
+		t.Fatalf("pruned=%d kept=%d, want 0/2 (stale temp must not count)", pruned, kept)
+	}
+	if _, err := os.Stat(stale); err != nil {
+		t.Errorf("stale temp file must not be touched by rotation: %v", err)
+	}
+}
+
+// Save's own temp file is renamed away, so a successful Save must
+// leave exactly one .rsc file and nothing else.
+func TestSaveLeavesNoTempFileBehind(t *testing.T) {
+	dir := t.TempDir()
+	res, err := Save(dir, []byte(sample), 2, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		for _, e := range entries {
+			t.Logf("unexpected entry: %s", e.Name())
+		}
+		t.Fatalf("Save left %d entries, want exactly 1", len(entries))
+	}
+	if entries[0].Name() != filepath.Base(res.Path) {
+		t.Errorf("entry %q is not the saved backup %q", entries[0].Name(), res.Path)
+	}
+}
