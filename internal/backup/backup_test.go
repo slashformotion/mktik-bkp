@@ -94,17 +94,51 @@ func TestSameSecondCollisionSortsCorrectly(t *testing.T) {
 	}
 }
 
-func TestSplitGen(t *testing.T) {
-	cases := map[string][2]any{
-		"2026-01-02T150405.rsc":    {"2026-01-02T150405", 0},
-		"2026-01-02T150405.1.rsc":  {"2026-01-02T150405", 1},
-		"2026-01-02T150405.42.rsc": {"2026-01-02T150405", 42},
+func TestParseGeneration(t *testing.T) {
+	cases := map[string][3]any{
+		"2026-01-02T150405.rsc":    {"2026-01-02T150405", 0, true},
+		"2026-01-02T150405.1.rsc":  {"2026-01-02T150405", 1, true},
+		"2026-01-02T150405.42.rsc": {"2026-01-02T150405", 42, true},
+		// Not generations: rotation must ignore these even though
+		// some of them end in .rsc.
+		"import-2025.rsc":            {"", 0, false},
+		".tmp-2026-01-02T150405.rsc": {"", 0, false},
+		"notes.rsc":                  {"", 0, false},
+		"2026-1-2T030405.rsc":        {"", 0, false}, // not zero-padded
+		"2026-01-02T150405.X.rsc":    {"", 0, false}, // non-numeric index
+		"2026-01-02T150405.rsc.bak":  {"", 0, false},
 	}
 	for name, want := range cases {
-		ts, idx := splitGen(name)
-		if ts != want[0].(string) || idx != want[1].(int) {
-			t.Errorf("splitGen(%q) = (%q, %d), want (%q, %d)", name, ts, idx, want[0], want[1])
+		ts, idx, ok := parseGeneration(name)
+		if ok != want[2].(bool) || (ok && (ts != want[0].(string) || idx != want[1].(int))) {
+			t.Errorf("parseGeneration(%q) = (%q, %d, %v), want %v", name, ts, idx, ok, want)
 		}
+	}
+}
+
+// A foreign .rsc file must neither consume a keep slot nor be pruned,
+// and must not displace a real generation.
+func TestRotationIgnoresForeignFiles(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"2026-01-01T000000.rsc", "2026-01-02T000000.rsc", "2026-01-03T000000.rsc"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte(sample), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	foreign := filepath.Join(dir, "import-2025.rsc")
+	if err := os.WriteFile(foreign, []byte(sample), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	pruned, kept, err := rotate(dir, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pruned != 0 || kept != 3 {
+		t.Fatalf("pruned=%d kept=%d, want 0/3 (foreign file must not count)", pruned, kept)
+	}
+	if _, err := os.Stat(foreign); err != nil {
+		t.Errorf("foreign file must never be removed: %v", err)
 	}
 }
 

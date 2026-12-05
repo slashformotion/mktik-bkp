@@ -8,9 +8,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -111,11 +111,17 @@ func rotate(dir string, keep int) (pruned, kept int, err error) {
 	}
 	var files []gen
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), suffix) {
+		if e.IsDir() {
 			continue
 		}
 		name := e.Name()
-		ts, idx := splitGen(name)
+		// Only rank files that are actual backup generations. Anything
+		// else ending in .rsc (foreign files, leftovers) must neither
+		// consume a keep slot nor be pruned.
+		ts, idx, ok := parseGeneration(name)
+		if !ok {
+			continue
+		}
 		files = append(files, gen{name, ts, idx})
 	}
 	if len(files) <= keep {
@@ -142,28 +148,28 @@ func rotate(dir string, keep int) (pruned, kept int, err error) {
 	return pruned, len(files) - pruned, nil
 }
 
-// splitGen splits "2006-01-02T150405.rsc" or the same-second collision
-// form "2006-01-02T150405.1.rsc" into timestamp and index.
-func splitGen(name string) (ts string, idx int) {
-	s := strings.TrimSuffix(name, suffix)
-	if i := strings.LastIndex(s, "."); i >= 0 && isDigits(s[i+1:]) {
-		ts = s[:i]
-		n, err := strconv.Atoi(s[i+1:])
-		if err == nil {
-			return ts, n
-		}
-	}
-	return s, 0
-}
+// genRe matches exactly the names Save produces:
+// "2006-01-02T150405.rsc" or the same-second collision form
+// "2006-01-02T150405.42.rsc". Anything else is not a backup
+// generation, even if it ends in .rsc.
+var genRe = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2}T\d{6})(?:\.(\d+))?\.rsc$`)
 
-func isDigits(s string) bool {
-	if s == "" {
-		return false
+// parseGeneration splits a backup filename into timestamp and
+// same-second collision index. ok is false for foreign files, temp
+// files and anything else that rotation must ignore.
+func parseGeneration(name string) (ts string, idx int, ok bool) {
+	m := genRe.FindStringSubmatch(name)
+	if m == nil {
+		return "", 0, false
 	}
-	for _, c := range s {
-		if c < '0' || c > '9' {
-			return false
+	idx = 0
+	if m[2] != "" {
+		n, err := strconv.Atoi(m[2])
+		if err != nil {
+			// Index too large to be one of ours.
+			return "", 0, false
 		}
+		idx = n
 	}
-	return true
+	return m[1], idx, true
 }
