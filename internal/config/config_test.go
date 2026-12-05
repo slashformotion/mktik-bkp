@@ -161,16 +161,17 @@ func TestValidationErrors(t *testing.T) {
 	fill := func(s string) string { return strings.Replace(s, "KEYFILE", key, 1) }
 
 	cases := map[string]string{
-		"missing name":     strings.Replace(valid, `name = "home"`, "", 1),
-		"missing host":     strings.Replace(valid, `host = "192.168.88.1"`, "", 1),
-		"missing out":      strings.Replace(valid, `output_dir = "/var/lib/mktik-bkp/home"`, "", 1),
-		"missing user":     strings.Replace(valid, `user = "backup"`, "", 1),
-		"no auth":          strings.Replace(valid, `ssh_key_file = "KEYFILE"`, "", 1),
-		"missing key file": strings.Replace(valid, "KEYFILE", filepath.Join(dir, "nope"), 1),
-		"duplicate names":  strings.Replace(valid+"[[routers]]\nname = \"home\"\nhost = \"10.0.0.1\"\nuser = \"b\"\noutput_dir = \"/tmp/x\"\nssh_key_file = \"KEYFILE\"\n", "KEYFILE", key, 1),
-		"negative keep":    strings.Replace(valid, "keep = 3", "keep = -1", 1),
-		"bad timeout":      strings.Replace(valid, `timeout = "90s"`, `timeout = "banana"`, 1),
-		"no routers":       "[backup]\nkeep = 3\n",
+		"missing name":         strings.Replace(valid, `name = "home"`, "", 1),
+		"missing host":         strings.Replace(valid, `host = "192.168.88.1"`, "", 1),
+		"missing out":          strings.Replace(valid, `output_dir = "/var/lib/mktik-bkp/home"`, "", 1),
+		"missing user":         strings.Replace(valid, `user = "backup"`, "", 1),
+		"no auth":              strings.Replace(valid, `ssh_key_file = "KEYFILE"`, "", 1),
+		"missing key file":     strings.Replace(valid, "KEYFILE", filepath.Join(dir, "nope"), 1),
+		"duplicate names":      strings.Replace(valid+"[[routers]]\nname = \"home\"\nhost = \"10.0.0.1\"\nuser = \"b\"\noutput_dir = \"/tmp/x\"\nssh_key_file = \"KEYFILE\"\n", "KEYFILE", key, 1),
+		"duplicate output_dir": strings.Replace(valid+"[[routers]]\nname = \"other\"\nhost = \"10.0.0.1\"\nuser = \"b\"\noutput_dir = \"/var/lib/mktik-bkp/home\"\nssh_key_file = \"KEYFILE\"\n", "KEYFILE", key, 1),
+		"negative keep":        strings.Replace(valid, "keep = 3", "keep = -1", 1),
+		"bad timeout":          strings.Replace(valid, `timeout = "90s"`, `timeout = "banana"`, 1),
+		"no routers":           "[backup]\nkeep = 3\n",
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {

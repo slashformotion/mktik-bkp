@@ -110,6 +110,7 @@ func (c *Config) validate() error {
 		return fmt.Errorf("backup.timeout must be positive")
 	}
 	seen := make(map[string]bool, len(c.Routers))
+	dirs := make(map[string]bool, len(c.Routers))
 	for i, r := range c.Routers {
 		if err := r.validate(i); err != nil {
 			return err
@@ -118,6 +119,10 @@ func (c *Config) validate() error {
 			return fmt.Errorf("routers[%d]: duplicate name %q", i, r.Name)
 		}
 		seen[r.Name] = true
+		if dirs[r.OutputDir] {
+			return fmt.Errorf("routers[%d] (%s): duplicate output_dir %q: each router needs its own directory, or rotation would prune across routers", i, r.Name, r.OutputDir)
+		}
+		dirs[r.OutputDir] = true
 	}
 	return nil
 }
