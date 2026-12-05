@@ -41,7 +41,7 @@ func Save(dir, routerName string, content []byte, keep int, dryRun bool) (*Resul
 	res := &Result{Bytes: len(content), Kept: keep, DryRun: dryRun}
 
 	if dryRun {
-		res.Path = filepath.Join(dir, prefix+time.Now().Format("2006-01-02T150405")+suffix)
+		res.Path = filepath.Join(dir, prefix+time.Now().Format("2006-01-02T150405.000")+suffix)
 		return res, nil
 	}
 
@@ -90,9 +90,9 @@ func Save(dir, routerName string, content []byte, keep int, dryRun bool) (*Resul
 
 // uniquePath returns a timestamp-based path that does not collide with
 // an existing file (append .N when two exports land in the same
-// second).
+// millisecond).
 func uniquePath(dir, prefix string) string {
-	base := prefix + time.Now().Format("2006-01-02T150405")
+	base := prefix + time.Now().Format("2006-01-02T150405.000")
 	for i := 0; ; i++ {
 		name := base
 		if i > 0 {
@@ -158,15 +158,17 @@ func rotate(dir string, keep int) (pruned, kept int, err error) {
 
 // genRe matches exactly the names Save produces, optionally prefixed
 // with "<routerName>_":
-// "2006-01-02T150405.rsc" or "home_2006-01-02T150405.42.rsc".
+// "2006-01-02T150405.rsc" or "home_2006-01-02T150405.500.42.rsc".
 // The prefix charset mirrors config.Router's name validation. The
-// prefix is optional so files saved before the prefix existed keep
-// rotating.
-var genRe = regexp.MustCompile(`^(?:[A-Za-z0-9._-]+_)?(\d{4}-\d{2}-\d{2}T\d{6})(?:\.(\d+))?\.rsc$`)
+// millisecond part is optional so files saved before the prefix and
+// millisecond precision existed keep rotating. Same-millisecond
+// collisions still get the ".N" index suffix.
+var genRe = regexp.MustCompile(`^(?:[A-Za-z0-9._-]+_)?(\d{4}-\d{2}-\d{2}T\d{6}(?:\.\d{3})?)(?:\.(\d+))?\.rsc$`)
 
-// parseGeneration splits a backup filename into timestamp and
-// same-second collision index. ok is false for foreign files, temp
-// files and anything else that rotation must ignore.
+// parseGeneration splits a backup filename into timestamp (including
+// milliseconds when present) and same-millisecond collision index. ok
+// is false for foreign files, temp files and anything else that
+// rotation must ignore.
 func parseGeneration(name string) (ts string, idx int, ok bool) {
 	m := genRe.FindStringSubmatch(name)
 	if m == nil {

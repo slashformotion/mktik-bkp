@@ -45,11 +45,15 @@ group user is sufficient to run
 .IR string ", required."
 Directory where this router's backups are written, one
 .BI < name >_< timestamp >.rsc
-file per run. Created with mode 0700 if missing. Rotation applies
-independently per directory, so a network mount is fine. The directory
-must be unique to this router: sharing one between two routers makes
-their rotations prune across each other, and is rejected by
-validation.
+file per run, where
+.I timestamp
+is local time in the form
+.B 2006\-01\-02T150405.000
+(millisecond precision). Created with mode 0700 if missing. Rotation
+applies independently per directory, so a network mount is fine. The
+directory must be unique to this router: sharing one between two
+routers makes their rotations prune across each other, and is rejected
+by validation.
 .TP
 .B ssh_key_file
 .IR string ", required."

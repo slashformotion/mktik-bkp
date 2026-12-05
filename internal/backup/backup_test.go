@@ -107,6 +107,12 @@ func TestParseGeneration(t *testing.T) {
 		"home_2026-01-02T150405.rsc":       {"2026-01-02T150405", 0, true},
 		"cabin-hex_2026-01-02T150405.rsc":  {"2026-01-02T150405", 0, true},
 		"rbx.500i_2026-01-02T150405.2.rsc": {"2026-01-02T150405", 2, true},
+		// Millisecond precision.
+		"2026-01-02T150405.500.rsc":        {"2026-01-02T150405.500", 0, true},
+		"home_2026-01-02T150405.500.rsc":   {"2026-01-02T150405.500", 0, true},
+		"home_2026-01-02T150405.500.2.rsc": {"2026-01-02T150405.500", 2, true},
+		// One- and two-digit dot suffixes are old collision indexes,
+		// not milliseconds (covered by the unprefixed cases above).
 		// Not generations: rotation must ignore these even though
 		// some of them end in .rsc.
 		"import-2025.rsc":            {"", 0, false},
@@ -146,6 +152,32 @@ func TestRotationRanksPrefixedFiles(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "home_2026-01-03T000000.rsc")); err != nil {
 		t.Errorf("newest (prefixed) file was pruned: %v", err)
+	}
+}
+
+// Milliseconds must rank before the whole-second boundary of the next
+// second, and within a second by milliseconds.
+func TestRotationRanksMilliseconds(t *testing.T) {
+	dir := t.TempDir()
+	files := []string{
+		"home_2026-01-02T150405.900.rsc", // newest
+		"home_2026-01-02T150405.100.rsc",
+		"home_2026-01-02T150404.999.rsc", // previous second
+	}
+	for _, f := range files {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte(sample), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pruned, kept, err := rotate(dir, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pruned != 2 || kept != 1 {
+		t.Fatalf("pruned=%d kept=%d, want 2/1", pruned, kept)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "home_2026-01-02T150405.900.rsc")); err != nil {
+		t.Errorf("newest (millisecond) file was pruned: %v", err)
 	}
 }
 
