@@ -2,3 +2,4 @@ fsmonitor--daemon.ipc
 result
 result-
 *.rsc
+.direnv

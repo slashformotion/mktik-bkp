@@ -20,7 +20,7 @@ by [badele](https://github.com/badele).
 > attacker. If that paragraph just described you, read RouterOS's
 > documentation on `/user` groups and policies first, and only then
 > decide what this (or any other) tool is allowed to see. Mistakes here
-> don't cost you a backup; they can cost you the router.
+> don't cost you a backup; they can cost you the router and the security of the data of all the users of the network.
 
 ## How it works
 
