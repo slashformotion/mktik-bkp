@@ -211,3 +211,8 @@ The SSH tests run against an in-process Go SSH server
 access are needed in CI: the mock answers exec requests with a fake
 export, and tests cover the happy path, host key verification failures
 and client key rejection.
+
+## Inspiration
+
+This project is inspired by the MikroTik backup script in
+[badele/nix-homelab](https://github.com/badele/nix-homelab/blob/main/modules/nixos/features/mikrotik/backup-script.nix).
