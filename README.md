@@ -5,6 +5,10 @@ RouterOS configurations over SSH and keeps a configurable number of
 generations on disk. It is not a daemon — run it from a systemd timer
 or any other scheduler.
 
+Inspired by the MikroTik backup script in
+[badele/nix-homelab](https://github.com/badele/nix-homelab/blob/main/modules/nixos/features/mikrotik/backup-script.nix)
+by [badele](https://github.com/badele).
+
 ## How it works
 
 1. Read a TOML configuration file containing no secret values — only
@@ -211,9 +215,3 @@ The SSH tests run against an in-process Go SSH server
 access are needed in CI: the mock answers exec requests with a fake
 export, and tests cover the happy path, host key verification failures
 and client key rejection.
-
-## Inspiration
-
-This project is inspired by the MikroTik backup script in
-[badele/nix-homelab](https://github.com/badele/nix-homelab/blob/main/modules/nixos/features/mikrotik/backup-script.nix)
-by [badele](https://github.com/badele).
