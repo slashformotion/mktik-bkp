@@ -215,4 +215,5 @@ and client key rejection.
 ## Inspiration
 
 This project is inspired by the MikroTik backup script in
-[badele/nix-homelab](https://github.com/badele/nix-homelab/blob/main/modules/nixos/features/mikrotik/backup-script.nix).
+[badele/nix-homelab](https://github.com/badele/nix-homelab/blob/main/modules/nixos/features/mikrotik/backup-script.nix)
+by [badele](https://github.com/badele).
