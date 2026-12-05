@@ -9,6 +9,19 @@ Inspired by the MikroTik backup script in
 [badele/nix-homelab](https://github.com/badele/nix-homelab/blob/main/modules/nixos/features/mikrotik/backup-script.nix)
 by [badele](https://github.com/badele).
 
+> [!CAUTION]
+> This tool connects to your routers with credentials that can read the
+> entire device configuration. Before pointing any third-party project
+> at RouterOS, take the time to understand the device itself: what its
+> users, groups and policies allow, which services are enabled, and
+> what your firewall exposes. A backup user with broader permissions
+> than it needs — or an administrator who can't explain what each
+> policy in the user's group does — is the easiest way in for an
+> attacker. If that paragraph just described you, read RouterOS's
+> documentation on `/user` groups and policies first, and only then
+> decide what this (or any other) tool is allowed to see. Mistakes here
+> don't cost you a backup; they can cost you the router.
+
 ## How it works
 
 1. Read a TOML configuration file containing no secret values — only
@@ -87,7 +100,11 @@ A few things worth knowing:
   contain passwords, so keep `output_dir` private — the tool creates
   directories with mode 0700 and files with mode 0600.
 
-### Lock the backup user down — hard
+### Lock the backup user down on your mikrotik devices
+
+> [!WARNING]
+> WARNING: mikrotik devices are generaly considered secure ***IF CONFIGURED CORRECTLY AND KEPT UP TO DATE***. 
+> YOU ARE RESPONSIBLE FOR THE SECURITY OF YOUR DEVICES. Mktik devices allow us to use them in the way we see fit, this also gives significant responsability to the admin of the routers/switches.
 
 The backup user can read the full device configuration, which makes it
 one of the most sensitive credentials in your network. Lock it down on
@@ -129,13 +146,9 @@ the router side, not just on the backup host:
    and why the hardened systemd unit (`DynamicUser`,
    `ProtectSystem=strict`) matters.
 
-4. **Rotate and monitor.** Regenerate the key periodically and watch
-   `/log` on the device: logins from the backup account should only
-   ever match the timer schedule.
-
 ## systemd
 
-`packaging/` contains a oneshot unit and a timer:
+`packaging/` contains an _example_ oneshot unit and a timer (I am not a systemd expert, use at your own risks):
 
 ```sh
 sudo make install
@@ -152,16 +165,13 @@ Note that `ReadWritePaths=` in `mktik-bkp.service` must cover every
 
 ## Development
 
-The repository uses [Jujutsu](https://jj-vcs.github.io/jj/) (`jj`),
-colocated with git — a plain `git clone` works too.
-
 ```sh
 make build
 make test
 make vet
 ```
 
-### Nix
+### Nix friendly !
 
 The repository is a flake:
 
@@ -190,28 +200,4 @@ Push a tag to publish a release:
 git tag v0.2.0 && git push origin v0.2.0   # or: jj tag set v0.2.0
 ```
 
-The release workflow (`.github/workflows/release.yml`) then builds
-linux/amd64 and linux/arm64 binaries with the tag as the version,
-bundles each with the README, man pages and systemd units into a
-`.tar.gz`, publishes a GitHub release with auto-generated notes, and
-attaches a `sha256sums.txt`.
-
-### Layout
-
-- `cmd/mktik-bkp` — entry point: flags, wiring, logging.
-- `internal/config` — TOML loading, validation, secret-file reading.
-- `internal/sshclient` — SSH connection, host key verification, export.
-- `internal/backup` — atomic write, rotation.
-- `packaging` — systemd units and an example config.
-- `docs` — man pages: `mktik-bkp(1)`, `mktik-bkp.toml(5)`.
-- `package.nix`, `flake.nix` — Nix package and dev shell.
-- `.github/workflows/ci.yml` — format check, vet, `-race` tests, builds,
-  Nix build and `nix flake check`.
-- `.github/workflows/release.yml` — releases on `v*` tags: binaries,
-  checksums, GitHub release.
-
-The SSH tests run against an in-process Go SSH server
-(`internal/sshclient/integration_test.go`), so no router and no network
-access are needed in CI: the mock answers exec requests with a fake
-export, and tests cover the happy path, host key verification failures
-and client key rejection.
+The release workflow (`.github/workflows/release.yml`) will run.
