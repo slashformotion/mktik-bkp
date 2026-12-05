@@ -212,3 +212,41 @@ func TestMissingSecretFileFailsFast(t *testing.T) {
 		t.Errorf("want an error naming the missing path, got %v", err)
 	}
 }
+
+func TestLoadSemanticSkipsSecretFileChecks(t *testing.T) {
+	dir := t.TempDir()
+	// The secret file does not exist: LoadSemantic must still succeed.
+	body := strings.Replace(minimal, "KEYFILE", filepath.Join(dir, "absent"), 1)
+	cfgPath := writeTemp(t, dir, "mktik-bkp.toml", body)
+
+	cfg, err := LoadSemantic(cfgPath)
+	if err != nil {
+		t.Fatalf("LoadSemantic: %v", err)
+	}
+	if len(cfg.Routers) != 1 {
+		t.Fatalf("want 1 router, got %d", len(cfg.Routers))
+	}
+
+	// ... but the same file must fail validation.
+	if _, err := Load(cfgPath); err == nil {
+		t.Error("Load: expected an error for the missing secret file, got none")
+	}
+}
+
+func TestLoadSemanticRejectsSemanticErrors(t *testing.T) {
+	dir := t.TempDir()
+	cases := map[string]string{
+		"duplicate names":      strings.Replace(valid+"[[routers]]\nname = \"home\"\nhost = \"10.0.0.1\"\nuser = \"b\"\noutput_dir = \"/tmp/x\"\nssh_key_file = \"KEYFILE\"\n", "KEYFILE", "K", 1),
+		"duplicate output_dir": strings.Replace(valid+"[[routers]]\nname = \"other\"\nhost = \"10.0.0.1\"\nuser = \"b\"\noutput_dir = \"/var/lib/mktik-bkp/home\"\nssh_key_file = \"K\"\n", "KEYFILE", "K", 1),
+		"missing host":         strings.Replace(valid, `host = "192.168.88.1"`, "", 1),
+		"no routers":           "[backup]\nkeep = 3\n",
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			cfgPath := writeTemp(t, dir, "c.toml", body)
+			if _, err := LoadSemantic(cfgPath); err == nil {
+				t.Errorf("expected an error, got none")
+			}
+		})
+	}
+}

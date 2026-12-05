@@ -4,7 +4,11 @@ mktik-bkp.toml \- configuration file for mktik-bkp
 .SH DESCRIPTION
 The configuration file is TOML. It contains no secret values: only
 paths to files that contain them. The contents of those files are
-read at run time and are never logged.
+read at run time and are never logged. A file can be checked without
+reading any secret file with
+.B mktik-bkp config-validate
+.RB ( mktik-bkp (1)),
+which is safe to run in build sandboxes and CI.
 .SH FILE FORMAT
 Two table types are recognised: the
 .B [[routers]]

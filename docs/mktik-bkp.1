@@ -7,6 +7,12 @@ mktik-bkp \- back up MikroTik RouterOS configurations over SSH
 .IR path ]
 .RB [ \-v ]
 .RB [ \-n ]
+.sp
+.B mktik-bkp
+.B config-validate
+.RB [ \-c
+.IR path ]
+.RB [ \-v ]
 .SH DESCRIPTION
 .B mktik-bkp
 is a one\-shot utility that backs up MikroTik RouterOS configurations.
@@ -28,6 +34,17 @@ others. The program is not a daemon; it is meant to be driven by a
 systemd timer (see the
 .B mktik\-bkp.timer
 systemd unit shipped with the source).
+.SH SUBCOMMANDS
+.TP
+.B config-validate
+Parse and validate the configuration file without touching any secret
+file or the network: no secret file is opened, no connection is made.
+It applies the same defaults as a real run and reports the effective
+values, so it also serves as a summary of what a backup run would do.
+Exit status: 0 if the configuration is valid, 1 otherwise.
+Because it is side\-effect free it is safe to run in build sandboxes
+and CI; the NixOS module uses it to validate the generated
+configuration at rebuild time.
 .SH OPTIONS
 .TP
 .BR \-c " " \fIpath\fR
@@ -82,6 +99,10 @@ Run a backup using the default configuration:
 .TP
 Test a new configuration without writing anything:
 .B mktik-bkp \-c ./mktik-bkp.toml \-n
+.TP
+Validate a configuration file (safe in sandboxes; secret files are
+never read):
+.B mktik-bkp config-validate \-c ./mktik-bkp.toml
 .SH SEE ALSO
 .BR mktik-bkp.toml (5),
 .BR ssh-keyscan (1),

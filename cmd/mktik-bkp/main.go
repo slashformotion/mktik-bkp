@@ -4,10 +4,15 @@
 // it reads a TOML configuration file, exports each router's
 // configuration to a timestamped .rsc file, prunes old generations and
 // exits. It is not a daemon.
+//
+// The "config-validate" subcommand parses and validates a
+// configuration file without touching any secret file or the network;
+// it is safe to run in build sandboxes and CI.
 package main
 
 import (
 	"flag"
+	"fmt"
 	"log/slog"
 	"os"
 	"time"
@@ -42,6 +47,11 @@ type flags struct {
 }
 
 func run() int {
+	args := os.Args[1:]
+	if len(args) > 0 && args[0] == "config-validate" {
+		return cmdConfigValidate(args[1:])
+	}
+
 	var f flags
 	flag.StringVar(&f.configPath, "c", "/etc/mktik-bkp/mktik-bkp.toml", "path to the configuration file")
 	flag.BoolVar(&f.debug, "v", false, "verbose logging")
@@ -88,6 +98,65 @@ func run() int {
 	if failed > 0 {
 		return exitBackupError
 	}
+	return exitOK
+}
+
+// cmdConfigValidate implements the "config-validate" subcommand: parse
+// and semantically validate the configuration without touching any
+// secret file or the network, so it can run in build sandboxes and CI.
+//
+// It applies the same defaults as a real run and reports them, so a
+// validation run also documents the effective configuration.
+//
+// Exit codes:
+//
+//	0 - the configuration is valid
+//	1 - configuration error
+func cmdConfigValidate(args []string) int {
+	fs := flag.NewFlagSet("config-validate", flag.ContinueOnError)
+	var (
+		configPath string
+		debug      bool
+	)
+	fs.StringVar(&configPath, "c", "/etc/mktik-bkp/mktik-bkp.toml", "path to the configuration file")
+	fs.BoolVar(&debug, "v", false, "verbose logging")
+	fs.Usage = func() {
+		fmt.Fprintf(fs.Output(), `usage: mktik-bkp config-validate [-c path] [-v]
+
+Parse and validate the mktik-bkp configuration file without touching
+any secret file or the network. Exits 0 if the configuration is valid,
+1 otherwise.
+
+`)
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return exitOK
+		}
+		return exitConfigError
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(fs.Output(), "unexpected arguments: %v\n", fs.Args())
+		return exitConfigError
+	}
+
+	logger := newLogger(debug)
+	slog.SetDefault(logger)
+
+	cfg, err := config.LoadSemantic(configPath)
+	if err != nil {
+		logger.Error("configuration error", "err", err)
+		return exitConfigError
+	}
+
+	logger.Info("configuration is valid",
+		"config", configPath,
+		"routers", len(cfg.Routers),
+		"keep", cfg.Backup.Keep,
+		"timeout", cfg.Backup.Timeout.String(),
+		"show_sensitive", cfg.Backup.ShowSensitive,
+	)
 	return exitOK
 }
 
