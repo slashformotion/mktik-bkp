@@ -41,6 +41,7 @@ by [badele](https://github.com/badele).
 mktik-bkp -c /etc/mktik-bkp/mktik-bkp.toml
 mktik-bkp -c ... -n   # dry run: connect and export, but write nothing
 mktik-bkp -c ... -v   # debug logging
+mktik-bkp config-validate -c ...   # validate a config: no secrets read, no network
 ```
 
 ## Documentation
@@ -148,7 +149,7 @@ the router side, not just on the backup host:
 
 ## systemd
 
-`packaging/` contains an _example_ oneshot unit and a timer (I am not a systemd expert, use at your own risks):
+`packaging/` contains an _example_ oneshot unit and a timer (I am not a systemd expert, use at your own risks). On NixOS, prefer the module above.
 
 ```sh
 sudo make install
@@ -191,6 +192,78 @@ consumer:
 ```nix
 environment.systemPackages = [ mktik-bkp.packages.${pkgs.system}.default ];
 ```
+
+### NixOS module
+
+The flake exposes `nixosModules.default`, which sets up the oneshot
+service, the timer and the sandboxing for you:
+
+```nix
+{
+  imports = [ mktik-bkp.nixosModules.default ];
+
+  services.mktik-bkp = {
+    enable = true;
+
+    # systemd timer (OnCalendar syntax, see systemd.time(7)).
+    schedule = "*-*-* 03:00:00";
+    randomizedDelay = "10m";
+    # false by default: catch up on backups missed while the machine
+    # was off. Enable this on laptops and desktops.
+    persistent = false;
+
+    # extra CLI args, e.g. [ "-v" ] or [ "-n" ]
+    extraArgs = [ ];
+
+    # The TOML configuration. It contains no secret values, only paths
+    # to files that contain them, so it is rendered straight into the
+    # (world readable) nix store; wire up sops-nix, agenix, ... for the
+    # key files themselves.
+    settings = {
+      backup = {
+        keep = 10;
+        timeout = "60s";
+        show_sensitive = true;
+      };
+      routers = [
+        {
+          name = "home-rbx";
+          host = "192.168.88.1";
+          user = "backup";
+          output_dir = "/var/lib/mktik-bkp/home-rbx";
+          ssh_key_file = "/run/secrets/mktik-bkp/home-rbx";
+        }
+        {
+          name = "cabin-hex";
+          host = "10.10.0.2:22";
+          user = "backup";
+          output_dir = "/mnt/nas/backups/cabin-hex";
+          ssh_key_file = "/run/secrets/mktik-bkp/cabin-hex";
+          show_sensitive = false;
+        }
+      ];
+    };
+  };
+}
+```
+
+The module:
+
+- renders the TOML with `pkgs.formats.toml` and runs
+  `mktik-bkp -c <rendered>`, or your own file via
+  `services.mktik-bkp.configFile`;
+- runs the service as a `DynamicUser` with `StateDirectory = mktik-bkp`
+  and the same hardening block as `packaging/mktik-bkp.service`;
+- derives `ReadWritePaths` from the routers' `output_dir`s — output
+  directories outside `/var/lib/mktik-bkp` must have their parent
+  directories pre-created with suitable permissions, since the
+  sandboxed service cannot create them;
+- validates the rendered configuration at every rebuild: structural
+  errors (missing fields, duplicate names or output dirs, empty router
+  list) fail at evaluation time, and `system.checks` runs
+  `mktik-bkp config-validate` — a side-effect-free pass that touches
+  no secret file and no network — so even a bad `timeout` or
+  `keep` fails the rebuild with the tool's own error message.
 
 ### Releases
 

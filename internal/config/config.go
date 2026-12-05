@@ -82,8 +82,27 @@ const (
 // Defaults for KnownHosts when the config leaves it unset.
 var defaultKnownHosts = []string{"/etc/ssh/ssh_known_hosts"}
 
-// Load reads the TOML file at path, applies defaults and validates it.
+// Load reads the TOML file at path, applies defaults, validates it and
+// checks that every referenced secret file exists. It is the entry
+// point for a real backup run.
 func Load(path string) (*Config, error) {
+	cfg, err := LoadSemantic(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := cfg.validateSecretFiles(); err != nil {
+		return nil, fmt.Errorf("invalid config %s: %w", path, err)
+	}
+	return cfg, nil
+}
+
+// LoadSemantic reads the TOML file at path, applies defaults and
+// validates everything that can be checked without touching the file
+// system beyond the config file itself: no secret file is stat'ed, no
+// network connection is made. This is what the "config-validate"
+// subcommand uses, so it can run in build sandboxes and CI where the
+// secret files only exist on the target machine.
+func LoadSemantic(path string) (*Config, error) {
 	var cfg Config
 	if _, err := toml.DecodeFile(path, &cfg); err != nil {
 		return nil, fmt.Errorf("reading config %s: %w", path, err)
@@ -156,15 +175,26 @@ func (r *Router) validate(i int) error {
 	if r.SSHKeyFile == "" {
 		return fmt.Errorf("%s (%s): ssh_key_file is required", pre, r.Name)
 	}
-	for path, what := range map[string]string{
-		r.SSHKeyFile:     "ssh_key_file",
-		r.PassphraseFile: "passphrase_file",
-	} {
-		if path == "" {
-			continue
-		}
-		if _, err := os.Stat(path); err != nil {
-			return fmt.Errorf("%s (%s): %s is unreadable: %w", pre, r.Name, what, err)
+	return nil
+}
+
+// validateSecretFiles checks that every secret file referenced by the
+// config exists and is readable. This is a host-specific check, so it
+// is deliberately not part of validate() and never runs in the
+// "config-validate" subcommand: in a build sandbox or CI the secret
+// files only exist on the target machine.
+func (c *Config) validateSecretFiles() error {
+	for i, r := range c.Routers {
+		for path, what := range map[string]string{
+			r.SSHKeyFile:     "ssh_key_file",
+			r.PassphraseFile: "passphrase_file",
+		} {
+			if path == "" {
+				continue
+			}
+			if _, err := os.Stat(path); err != nil {
+				return fmt.Errorf("routers[%d] (%s): %s is unreadable: %w", i, r.Name, what, err)
+			}
 		}
 	}
 	return nil

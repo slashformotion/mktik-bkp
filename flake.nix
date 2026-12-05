@@ -80,5 +80,11 @@
           '';
         };
       }
-    );
+    )
+    # Top-level outputs, outside eachDefaultSystem: they do not depend
+    # on the host system.
+    // {
+      nixosModules.default = import ./nixos/module.nix;
+      nixosModules.mktik-bkp = self.nixosModules.default;
+    };
 }
