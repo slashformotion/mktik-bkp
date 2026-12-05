@@ -257,6 +257,28 @@ func TestStaleTempFileIsIgnoredByRotation(t *testing.T) {
 	}
 }
 
+// Cleanup errors on the failure paths must be surfaced, not dropped.
+func TestRemoveTempFile(t *testing.T) {
+	dir := t.TempDir()
+	tmp := filepath.Join(dir, ".tmp-x.tmp")
+
+	f, err := os.Create(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := removeTempFile(f, tmp); err != nil {
+		t.Fatalf("cleanup of a healthy temp file: %v", err)
+	}
+	if _, err := os.Stat(tmp); !os.IsNotExist(err) {
+		t.Errorf("temp file still present: %v", err)
+	}
+
+	// A failed removal is reported, never swallowed.
+	if err := removeTempFile(f, tmp); err == nil {
+		t.Error("removing an already-removed file must return an error")
+	}
+}
+
 // Save's own temp file is renamed away, so a successful Save must
 // leave exactly one .rsc file and nothing else.
 func TestSaveLeavesNoTempFileBehind(t *testing.T) {

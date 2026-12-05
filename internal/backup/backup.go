@@ -59,22 +59,23 @@ func Save(dir, routerName string, content []byte, keep int, dryRun bool) (*Resul
 		return nil, fmt.Errorf("creating temp file: %w", err)
 	}
 	if _, err := f.Write(content); err != nil {
-		f.Close()
-		os.Remove(tmp)
-		return nil, fmt.Errorf("writing %s: %w", tmp, err)
+		return nil, errors.Join(
+			fmt.Errorf("writing %s: %w", tmp, err),
+			removeTempFile(f, tmp))
 	}
 	if err := f.Sync(); err != nil {
-		f.Close()
-		os.Remove(tmp)
-		return nil, fmt.Errorf("syncing %s: %w", tmp, err)
+		return nil, errors.Join(
+			fmt.Errorf("syncing %s: %w", tmp, err),
+			removeTempFile(f, tmp))
 	}
 	if err := f.Close(); err != nil {
-		os.Remove(tmp)
-		return nil, fmt.Errorf("closing %s: %w", tmp, err)
+		return nil, errors.Join(
+			fmt.Errorf("closing %s: %w", tmp, err), os.Remove(tmp))
 	}
 	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return nil, fmt.Errorf("renaming %s to %s: %w", tmp, path, err)
+		return nil, errors.Join(
+			fmt.Errorf("renaming %s to %s: %w", tmp, path, err),
+			os.Remove(tmp))
 	}
 
 	res.Path = path
@@ -86,6 +87,14 @@ func Save(dir, routerName string, content []byte, keep int, dryRun bool) (*Resul
 	res.Pruned = pruned
 	res.Kept = kept
 	return res, nil
+}
+
+// removeTempFile closes f and removes tmp. Both are cleanup whose
+// errors are secondary to whatever failure the caller reports, so the
+// caller joins the result into its returned error instead of the
+// errors being silently lost.
+func removeTempFile(f *os.File, tmp string) error {
+	return errors.Join(f.Close(), os.Remove(tmp))
 }
 
 // uniquePath returns a timestamp-based path that does not collide with
