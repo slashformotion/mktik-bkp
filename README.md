@@ -252,6 +252,11 @@ The module:
 - renders the TOML with `pkgs.formats.toml` and runs
   `mktik-bkp -c <rendered>`, or your own file via
   `services.mktik-bkp.configFile`;
+- passes each router's `ssh_key_file` and `passphrase_file` to the
+  unit with systemd's `LoadCredential`, and rewrites the rendered
+  config to point at `/run/credentials/mktik-bkp.service/` — so the
+  secret files may be `0400` and owned by `root`, exactly how
+  sops-nix and agenix render them by default;
 - runs the service as a `DynamicUser` with `StateDirectory = mktik-bkp`
   and the same hardening block as `packaging/mktik-bkp.service`;
 - derives `ReadWritePaths` from the routers' `output_dir`s — output

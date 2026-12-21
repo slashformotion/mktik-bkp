@@ -5,25 +5,48 @@
   ...
 }:
 
-# NixOS module exposing mktik-bkp as a systemd oneshot service driven by
-# a timer. The TOML configuration is rendered from
-# `services.mktik-bkp.settings`; it contains no secret values, only
-# paths to files that contain them, so it is safe to keep in the world
-# readable nix store.
-#
-# Validation is layered:
-#   - eval time: structural checks on settings (routers non-empty,
-#     unique names and output_dirs, required fields are strings),
-#   - rebuild time: `system.check` runs `mktik-bkp config-validate`,
-#     which reuses the binary's own validation without touching secret
-#     files or the network.
 let
   cfg = config.services.mktik-bkp;
 
   format = pkgs.formats.toml { };
 
+  credentialDir = "/run/credentials/mktik-bkp.service";
+
+  credName = r: kind: "${r.name}.${kind}";
+
+  hasSecrets = r: lib.isString (r.name or null) && lib.isString (r.ssh_key_file or null);
+
+  hasPassphrase = r: lib.isString (r.passphrase_file or null) && r.passphrase_file != "";
+
+  # One "name:file" entry per secret; the source files are read by
+  # systemd as root and never by the service itself.
+  loadCredentials = lib.concatMap (
+    r:
+    lib.optionals (hasSecrets r) (
+      [ "${credName r "ssh-key"}:${r.ssh_key_file}" ]
+      ++ lib.optionals (hasPassphrase r) [ "${credName r "passphrase"}:${r.passphrase_file}" ]
+    )
+  ) routers;
+
+  routersWithCredentials = map (
+    r:
+    if hasSecrets r then
+      r
+      // {
+        ssh_key_file = "${credentialDir}/${credName r "ssh-key"}";
+      }
+      // lib.optionalAttrs (hasPassphrase r) {
+        passphrase_file = "${credentialDir}/${credName r "passphrase"}";
+      }
+    else
+      r
+  ) routers;
+
   configFile =
-    if cfg.configFile != null then cfg.configFile else format.generate "mktik-bkp.toml" cfg.settings;
+    if cfg.configFile != null then
+      cfg.configFile
+    else
+      format.generate "mktik-bkp.toml" (cfg.settings // { routers = routersWithCredentials; });
 
   # Every [[routers]] entry. Guarded so that a non-list value reaches
   # the first assertion below instead of a cryptic type error.
@@ -33,9 +56,6 @@ let
 
   outputDirs = map (r: r.output_dir) routers;
 
-  # Missing output directories must not prevent the unit from
-  # starting: the tool creates them itself (mode 0700), the '-' prefix
-  # tells systemd to ignore entries that do not exist yet.
   readWritePaths = map (d: "-${d}") outputDirs;
 
   # Required string fields on every [[routers]] entry, mirroring
@@ -172,6 +192,13 @@ in
         DynamicUser = true;
         StateDirectory = "mktik-bkp";
         ReadWritePaths = readWritePaths;
+
+        # Secret files are opened by PID 1 (root) and exposed read-only
+        # at /run/credentials/mktik-bkp.service/, where the rendered
+        # config points. This way the key files may be 0400 root-owned
+        # (as sops-nix and agenix render them) even though the service
+        # runs as a DynamicUser.
+        LoadCredential = loadCredentials;
 
         NoNewPrivileges = true;
         ProtectSystem = "strict";
