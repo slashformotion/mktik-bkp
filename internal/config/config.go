@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -104,13 +105,37 @@ func Load(path string) (*Config, error) {
 // secret files only exist on the target machine.
 func LoadSemantic(path string) (*Config, error) {
 	var cfg Config
-	if _, err := toml.DecodeFile(path, &cfg); err != nil {
+	md, err := toml.DecodeFile(path, &cfg)
+	if err != nil {
 		return nil, fmt.Errorf("reading config %s: %w", path, err)
+	}
+	if err := checkUndecoded(md); err != nil {
+		return nil, fmt.Errorf("invalid config %s: %w", path, err)
 	}
 	if err := cfg.validate(); err != nil {
 		return nil, fmt.Errorf("invalid config %s: %w", path, err)
 	}
 	return &cfg, nil
+}
+
+// checkUndecoded rejects configuration keys the decoder ignored. An
+// ignored key is almost always a misplaced option — e.g. "known_hosts"
+// at the root table instead of under [backup] — and leaving it
+// unreported makes the tool quietly run with defaults instead of the
+// settings its author believed they had set.
+func checkUndecoded(md toml.MetaData) error {
+	keys := md.Undecoded()
+	if len(keys) == 0 {
+		return nil
+	}
+	names := make([]string, len(keys))
+	for i, k := range keys {
+		names[i] = k.String()
+	}
+	return fmt.Errorf(
+		"unknown configuration keys: %s (backup options belong under [backup], per-router options under [[routers]])",
+		strings.Join(names, ", "),
+	)
 }
 
 func (c *Config) validate() error {

@@ -31,6 +31,41 @@ timeout = "90s"
 show_sensitive = true
 `
 
+func TestLoadUnknownKeys(t *testing.T) {
+	dir := t.TempDir()
+	key := writeTemp(t, dir, "key", "notarealkey")
+	// known_hosts and show_sensitive at the root table — the exact
+	// mistake a NixOS settings attrset produces when the backup-wide
+	// options are not nested under backup. Root-table keys are placed
+	// before any table header, so the decoder would silently ignore
+	// them without the strict check.
+	content := `
+known_hosts = "/run/secrets/known_hosts"
+show_sensitive = true
+
+[[routers]]
+name = "home"
+host = "192.168.88.1"
+user = "backup"
+output_dir = "/var/lib/mktik-bkp/home"
+ssh_key_file = "` + key + `"
+
+[backup]
+keep = 3
+`
+	cfgPath := writeTemp(t, dir, "mktik-bkp.toml", content)
+
+	_, err := Load(cfgPath)
+	if err == nil {
+		t.Fatal("Load accepted unknown root-level keys")
+	}
+	for _, want := range []string{"known_hosts", "show_sensitive", "[backup]"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not mention %q", err.Error(), want)
+		}
+	}
+}
+
 func TestLoadValid(t *testing.T) {
 	dir := t.TempDir()
 	key := writeTemp(t, dir, "key", "notarealkey")

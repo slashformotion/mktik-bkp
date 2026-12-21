@@ -20,13 +20,19 @@ let
 
   # One "name:file" entry per secret; the source files are read by
   # systemd as root and never by the service itself.
-  loadCredentials = lib.concatMap (
+  routerCredentials = lib.concatMap (
     r:
     lib.optionals (hasSecrets r) (
       [ "${credName r "ssh-key"}:${r.ssh_key_file}" ]
       ++ lib.optionals (hasPassphrase r) [ "${credName r "passphrase"}:${r.passphrase_file}" ]
     )
   ) routers;
+
+  loadCredentials =
+    routerCredentials
+    ++ lib.optionals (cfg.knownHostsFile != null) [
+      "known-hosts:${cfg.knownHostsFile}"
+    ];
 
   routersWithCredentials = map (
     r:
@@ -46,7 +52,24 @@ let
     if cfg.configFile != null then
       cfg.configFile
     else
-      format.generate "mktik-bkp.toml" (cfg.settings // { routers = routersWithCredentials; });
+      let
+        settings = cfg.settings // {
+          routers = routersWithCredentials;
+        };
+      in
+      # When knownHostsFile is a systemd credential, point the tool at
+      # the credential path rather than the (likely root-only) source.
+      if cfg.knownHostsFile != null then
+        format.generate "mktik-bkp.toml" (
+          settings
+          // {
+            backup = (cfg.settings.backup or { }) // {
+              known_hosts = "${credentialDir}/known-hosts";
+            };
+          }
+        )
+      else
+        format.generate "mktik-bkp.toml" settings;
 
   # Every [[routers]] entry. Guarded so that a non-list value reaches
   # the first assertion below instead of a cryptic type error.
@@ -81,6 +104,37 @@ let
     {
       assertion = cfg.configFile != null || routers != [ ];
       message = "services.mktik-bkp: no routers defined: settings.routers must contain at least one router attribute set (each with name, host, user, output_dir, ssh_key_file), or set configFile to use your own configuration file.";
+    }
+    {
+      assertion =
+        cfg.knownHostsFile == null
+        || !(lib.isAttrs (cfg.settings.backup or null))
+        || !(cfg.settings.backup ? known_hosts);
+      message = "services.mktik-bkp: settings.backup.known_hosts and knownHostsFile are mutually exclusive: use knownHostsFile for a secret file loaded as a credential, or settings.backup.known_hosts for a file the service user can already read.";
+    }
+    {
+      assertion =
+        cfg.configFile != null
+        || lib.all (
+          k:
+          lib.elem k [
+            "routers"
+            "backup"
+          ]
+        ) (lib.attrNames cfg.settings);
+      message =
+        let
+          unexpected = lib.filter (
+            k:
+            !lib.elem k [
+              "routers"
+              "backup"
+            ]
+          ) (lib.attrNames cfg.settings);
+        in
+        "services.mktik-bkp: unexpected top-level setting(s) ${
+          lib.concatMapStringsSep ", " (k: "'${k}'") unexpected
+        }: only 'routers' and 'backup' are valid at the top level. Backup-wide options belong under 'backup', e.g. 'backup.known_hosts' and 'backup.show_sensitive' — a top-level 'known_hosts' or 'show_sensitive' would be silently ignored by the TOML renderer.";
     }
     {
       assertion = lib.length (lib.unique routerNames) == lib.length routerNames;
@@ -149,6 +203,22 @@ in
         path is managed by the module. The `system.check` validation
         and the derived `ReadWritePaths` are skipped when a custom
         file is used.
+      '';
+    };
+
+    knownHostsFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "/run/secrets/mikrotik/known_hosts";
+      description = ''
+        Path to a known_hosts file used to verify the routers' host
+        keys. The file is loaded as a systemd credential and exposed
+        read-only to the service at
+        `/run/credentials/mktik-bkp.service/known-hosts`, so it may be
+        root-owned 0400 (as rendered by sops-nix or agenix) even though
+        the service runs as a `DynamicUser`. Set this instead of
+        {option}`settings.backup.known_hosts` when the file is a
+        secret; the two must not be combined.
       '';
     };
 

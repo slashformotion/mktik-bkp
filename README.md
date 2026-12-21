@@ -215,6 +215,11 @@ service, the timer and the sandboxing for you:
     # extra CLI args, e.g. [ "-v" ] or [ "-n" ]
     extraArgs = [ ];
 
+    # sops-nix/agenix-rendered known_hosts file, loaded as a systemd
+    # credential (0400 root-owned files are fine). Alternative to
+    # settings.backup.known_hosts for readable files.
+    knownHostsFile = "/run/secrets/mikrotik/known_hosts";
+
     # The TOML configuration. It contains no secret values, only paths
     # to files that contain them, so it is rendered straight into the
     # (world readable) nix store; wire up sops-nix, agenix, ... for the
@@ -257,6 +262,13 @@ The module:
   config to point at `/run/credentials/mktik-bkp.service/` — so the
   secret files may be `0400` and owned by `root`, exactly how
   sops-nix and agenix render them by default;
+- does the same for `services.mktik-bkp.knownHostsFile`: set it to the
+  path of your sops-nix/agenix-rendered known_hosts file and it is
+  exposed as the `known-hosts` credential, with
+  `backup.known_hosts` pointed at the credential path. Use it instead
+  of `settings.backup.known_hosts` whenever the file is a secret (the
+  two are mutually exclusive — a `DynamicUser` service could not read
+  a `0400 root` sops secret from `/run/secrets` directly);
 - runs the service as a `DynamicUser` with `StateDirectory = mktik-bkp`
   and the same hardening block as `packaging/mktik-bkp.service`;
 - derives `ReadWritePaths` from the routers' `output_dir`s — output
