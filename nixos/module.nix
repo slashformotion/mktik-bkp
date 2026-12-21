@@ -10,142 +10,87 @@ let
 
   format = pkgs.formats.toml { };
 
-  credentialDir = "/run/credentials/mktik-bkp.service";
+  unitName = "mktik-bkp";
+  credentialDir = "/run/credentials/${unitName}.service";
 
-  credName = r: kind: "${r.name}.${kind}";
+  # The rendered TOML refers to secrets only through the credential
+  # directory; the real (possibly 0400 root-owned) paths live in the
+  # unit's LoadCredential below and are read by PID 1.
+  credentialPath = name: "${credentialDir}/${name}";
 
-  hasSecrets = r: lib.isString (r.name or null) && lib.isString (r.ssh_key_file or null);
-
-  hasPassphrase = r: lib.isString (r.passphrase_file or null) && r.passphrase_file != "";
-
-  # One "name:file" entry per secret; the source files are read by
-  # systemd as root and never by the service itself.
-  routerCredentials = lib.concatMap (
-    r:
-    lib.optionals (hasSecrets r) (
-      [ "${credName r "ssh-key"}:${r.ssh_key_file}" ]
-      ++ lib.optionals (hasPassphrase r) [ "${credName r "passphrase"}:${r.passphrase_file}" ]
-    )
-  ) routers;
-
+  # One "name:file" LoadCredential entry per secret.
   loadCredentials =
-    routerCredentials
+    lib.concatLists (
+      lib.mapAttrsToList (
+        name: r:
+        [ "${name}.ssh-key:${r.keySource}" ]
+        ++ lib.optionals (r.passphraseSource != null) [
+          "${name}.passphrase:${r.passphraseSource}"
+        ]
+      ) cfg.routers
+    )
     ++ lib.optionals (cfg.knownHostsFile != null) [
       "known-hosts:${cfg.knownHostsFile}"
     ];
 
-  routersWithCredentials = map (
-    r:
-    if hasSecrets r then
-      r
-      // {
-        ssh_key_file = "${credentialDir}/${credName r "ssh-key"}";
+  # The typed option tree, rendered into the tool's TOML schema.
+  # Optional router fields (keep, showSensitive, passphraseSource) are
+  # omitted when null, so the tool applies its global defaults.
+  renderedSettings = {
+    backup = {
+      keep = cfg.backup.keep;
+      timeout = cfg.backup.timeout;
+      show_sensitive = cfg.backup.showSensitive;
+    }
+    // lib.optionalAttrs (cfg.knownHostsFile != null) {
+      known_hosts = credentialPath "known-hosts";
+    };
+    routers = lib.mapAttrsToList (
+      name: r:
+      {
+        inherit name;
+        inherit (r) host user;
+        output_dir = r.outputDir;
+        ssh_key_file = credentialPath "${name}.ssh-key";
       }
-      // lib.optionalAttrs (hasPassphrase r) {
-        passphrase_file = "${credentialDir}/${credName r "passphrase"}";
+      // lib.optionalAttrs (r.passphraseSource != null) {
+        passphrase_file = credentialPath "${name}.passphrase";
       }
-    else
-      r
-  ) routers;
+      // lib.optionalAttrs (r.keep != null) {
+        keep = r.keep;
+      }
+      // lib.optionalAttrs (r.showSensitive != null) {
+        show_sensitive = r.showSensitive;
+      }
+    ) cfg.routers;
+  };
 
   configFile =
     if cfg.configFile != null then
       cfg.configFile
     else
-      let
-        settings = cfg.settings // {
-          routers = routersWithCredentials;
-        };
-      in
-      # When knownHostsFile is a systemd credential, point the tool at
-      # the credential path rather than the (likely root-only) source.
-      if cfg.knownHostsFile != null then
-        format.generate "mktik-bkp.toml" (
-          settings
-          // {
-            backup = (cfg.settings.backup or { }) // {
-              known_hosts = "${credentialDir}/known-hosts";
-            };
-          }
-        )
-      else
-        format.generate "mktik-bkp.toml" settings;
+      format.generate "mktik-bkp.toml" renderedSettings;
 
-  # Every [[routers]] entry. Guarded so that a non-list value reaches
-  # the first assertion below instead of a cryptic type error.
-  routers = if lib.isList (cfg.settings.routers or [ ]) then cfg.settings.routers or [ ] else [ ];
+  outputDirs = lib.mapAttrsToList (_name: r: r.outputDir) cfg.routers;
 
-  routerNames = map (r: r.name or null) routers;
-
-  outputDirs = map (r: r.output_dir) routers;
-
-  readWritePaths = map (d: "-${d}") outputDirs;
-
-  # Required string fields on every [[routers]] entry, mirroring
-  # internal/config. Only the cheap structural rules are checked here;
-  # everything else is validated by `config-validate` at rebuild time.
-  requiredRouterFields = [
-    "name"
-    "host"
-    "user"
-    "output_dir"
-    "ssh_key_file"
-  ];
-
-  routerAssertions = lib.imap0 (
-    i: r:
-    map (field: {
-      assertion = lib.isString (r.${field} or null);
-      message = "services.mktik-bkp: settings.routers[${toString i}] is missing the required string field '${field}'.";
-    }) requiredRouterFields
-  ) routers;
+  # Router names become part of backup filenames and credential names,
+  # mirroring the tool's own name validation.
+  saneName = name: lib.strings.match "[A-Za-z0-9._-]+" name != null;
 
   assertions = [
     {
-      assertion = cfg.configFile != null || routers != [ ];
-      message = "services.mktik-bkp: no routers defined: settings.routers must contain at least one router attribute set (each with name, host, user, output_dir, ssh_key_file), or set configFile to use your own configuration file.";
+      assertion = cfg.configFile != null || cfg.routers != { };
+      message = "services.mktik-bkp: no routers defined: add at least one entry to services.mktik-bkp.routers, or set configFile to use your own configuration file.";
     }
     {
-      assertion =
-        cfg.knownHostsFile == null
-        || !(lib.isAttrs (cfg.settings.backup or null))
-        || !(cfg.settings.backup ? known_hosts);
-      message = "services.mktik-bkp: settings.backup.known_hosts and knownHostsFile are mutually exclusive: use knownHostsFile for a secret file loaded as a credential, or settings.backup.known_hosts for a file the service user can already read.";
-    }
-    {
-      assertion =
-        cfg.configFile != null
-        || lib.all (
-          k:
-          lib.elem k [
-            "routers"
-            "backup"
-          ]
-        ) (lib.attrNames cfg.settings);
-      message =
-        let
-          unexpected = lib.filter (
-            k:
-            !lib.elem k [
-              "routers"
-              "backup"
-            ]
-          ) (lib.attrNames cfg.settings);
-        in
-        "services.mktik-bkp: unexpected top-level setting(s) ${
-          lib.concatMapStringsSep ", " (k: "'${k}'") unexpected
-        }: only 'routers' and 'backup' are valid at the top level. Backup-wide options belong under 'backup', e.g. 'backup.known_hosts' and 'backup.show_sensitive' — a top-level 'known_hosts' or 'show_sensitive' would be silently ignored by the TOML renderer.";
-    }
-    {
-      assertion = lib.length (lib.unique routerNames) == lib.length routerNames;
-      message = "services.mktik-bkp: duplicate router name in settings.routers: names must be unique.";
+      assertion = lib.all saneName (lib.attrNames cfg.routers);
+      message = "services.mktik-bkp: router names must only contain letters, digits, '.', '_' and '-': they become part of the backup filenames.";
     }
     {
       assertion = lib.length (lib.unique outputDirs) == lib.length outputDirs;
-      message = "services.mktik-bkp: duplicate output_dir in settings.routers: each router needs its own directory, or rotation would prune across routers.";
+      message = "services.mktik-bkp: duplicate outputDir: each router needs its own directory, or rotation would prune across routers.";
     }
-  ]
-  ++ lib.flatten routerAssertions;
+  ];
 in
 {
   options.services.mktik-bkp = {
@@ -198,11 +143,11 @@ in
       type = lib.types.nullOr lib.types.path;
       default = null;
       description = ''
-        Use this configuration file instead of rendering one from
-        {option}`settings`. The file must exist at runtime; only its
-        path is managed by the module. The `system.check` validation
-        and the derived `ReadWritePaths` are skipped when a custom
-        file is used.
+        Use this configuration file instead of rendering one from the
+        typed options. The file must exist at runtime; only its path is
+        managed by the module. The `system.check` validation, the
+        derived `ReadWritePaths` and the `LoadCredential` wiring are
+        skipped when a custom file is used.
       '';
     };
 
@@ -216,22 +161,113 @@ in
         read-only to the service at
         `/run/credentials/mktik-bkp.service/known-hosts`, so it may be
         root-owned 0400 (as rendered by sops-nix or agenix) even though
-        the service runs as a `DynamicUser`. Set this instead of
-        {option}`settings.backup.known_hosts` when the file is a
-        secret; the two must not be combined.
+        the service runs as a `DynamicUser`. When unset, the tool uses
+        the system default `/etc/ssh/ssh_known_hosts`.
       '';
     };
 
-    settings = lib.mkOption {
-      type = format.type;
-      default = { };
-      description = ''
-        The mktik-bkp configuration, rendered to a TOML file. It must
-        contain no secret values, only paths to files that contain
-        them, e.g. the secrets managed by sops-nix or agenix:
+    backup = {
+      keep = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 10;
+        description = "Number of backup generations to keep per router.";
+      };
 
-        { routers = [ { name = "home-rbx"; host = "192.168.88.1"; user = "backup"; output_dir = "/var/lib/mktik-bkp/home-rbx"; ssh_key_file = "/run/secrets/mktik-bkp/home-rbx"; } ]; backup.keep = 10; }
+      timeout = lib.mkOption {
+        type = lib.types.str;
+        default = "60s";
+        example = "90s";
+        description = "Per-router SSH timeout, parsable by Go's time.ParseDuration.";
+      };
+
+      showSensitive = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Run `export show-sensitive` instead of plain `export`, so the
+          backups contain passwords. The backup user on the router then
+          needs the `sensitive` policy.
+        '';
+      };
+    };
+
+    routers = lib.mkOption {
+      description = ''
+        The routers to back up, keyed by router name. The name becomes
+        part of the backup filename and of the systemd credential names.
       '';
+      type = lib.types.attrsOf (
+        lib.types.submodule (
+          { name, ... }: {
+            options = {
+              host = lib.mkOption {
+                type = lib.types.str;
+                example = "192.168.88.1";
+                description = "Address to connect to, with or without `:port`.";
+              };
+
+              user = lib.mkOption {
+                type = lib.types.str;
+                example = "backup";
+                description = "SSH user on the router.";
+              };
+
+              outputDir = lib.mkOption {
+                type = lib.types.str;
+                default = "/var/lib/mktik-bkp/${name}";
+                defaultText = lib.literalExpression "/var/lib/mktik-bkp/<name>";
+                description = ''
+                  Directory where this router's backups are written.
+                  Directories under `/var/lib/mktik-bkp` are created and
+                  writable automatically (`StateDirectory`); anything
+                  else (e.g. a NAS mount) must exist already and be
+                  writable by the sandboxed service.
+                '';
+              };
+
+              keySource = lib.mkOption {
+                type = lib.types.path;
+                example = "/run/secrets/mikrotik/rb5001/ssh_key";
+                description = ''
+                  Path to the router's private SSH key. The file is
+                  loaded as a systemd credential (so it may be 0400
+                  root-owned) and the rendered config points at the
+                  credential path.
+                '';
+              };
+
+              passphraseSource = lib.mkOption {
+                type = lib.types.nullOr lib.types.path;
+                default = null;
+                example = "/run/secrets/mikrotik/rb5001/passphrase";
+                description = ''
+                  Path to a file holding the private key's passphrase,
+                  loaded as a systemd credential like
+                  {option}`keySource`.
+                '';
+              };
+
+              keep = lib.mkOption {
+                type = lib.types.nullOr lib.types.ints.positive;
+                default = null;
+                description = ''
+                  Override {option}`backup.keep` for this router.
+                '';
+              };
+
+              showSensitive = lib.mkOption {
+                type = lib.types.nullOr lib.types.bool;
+                default = null;
+                description = ''
+                  Override {option}`backup.showSensitive` for this
+                  router.
+                '';
+              };
+            };
+          }
+        )
+      );
+      default = { };
     };
   };
 
@@ -256,12 +292,12 @@ in
           ]
         );
 
-        # Hardening. ReadWritePaths covers every output_dir from the
-        # rendered config; the tool creates the directories themselves
-        # with mode 0700.
+        # Hardening. ReadWritePaths covers every router's outputDir
+        # (the `-` prefix tolerates not-yet-existing directories); the
+        # tool creates the directories themselves with mode 0700.
         DynamicUser = true;
         StateDirectory = "mktik-bkp";
-        ReadWritePaths = readWritePaths;
+        ReadWritePaths = map (d: "-${d}") outputDirs;
 
         # Secret files are opened by PID 1 (root) and exposed read-only
         # at /run/credentials/mktik-bkp.service/, where the rendered
@@ -303,15 +339,15 @@ in
         OnCalendar = cfg.schedule;
         Persistent = cfg.persistent;
         RandomizedDelaySec = cfg.randomizedDelay;
-        Unit = "mktik-bkp.service";
+        Unit = "${unitName}.service";
       };
     };
 
-    # Fail every nixos-rebuild with the tool's own error messages if the
-    # rendered configuration is invalid. config-validate is
+    # Fail every nixos-rebuild with the tool's own error messages if
+    # the rendered configuration is invalid. config-validate is
     # side-effect free: no secret file is read, no network is touched.
     system.checks = lib.optionals (cfg.configFile == null) [
-      (pkgs.runCommand "mktik-bkp-config-validate"
+      (pkgs.runCommand "${unitName}-config-validate"
         {
           nativeBuildInputs = [ cfg.package ];
         }

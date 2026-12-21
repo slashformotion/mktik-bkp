@@ -227,7 +227,10 @@ environment.systemPackages = [ mktik-bkp.packages.${pkgs.system}.default ];
 ### NixOS module
 
 The flake exposes `nixosModules.default`, which sets up the oneshot
-service, the timer and the sandboxing for you:
+service, the timer and the sandboxing for you. The configuration is a
+typed option tree mirroring the tool's TOML schema — routers are keyed
+by name, secrets are referenced by *source path* and wired through
+systemd credentials:
 
 ```nix
 {
@@ -247,37 +250,34 @@ service, the timer and the sandboxing for you:
     extraArgs = [ ];
 
     # sops-nix/agenix-rendered known_hosts file, loaded as a systemd
-    # credential (0400 root-owned files are fine). Alternative to
-    # settings.backup.known_hosts for readable files.
+    # credential (0400 root-owned files are fine). When unset, the
+    # tool uses /etc/ssh/ssh_known_hosts.
     knownHostsFile = "/run/secrets/mikrotik/known_hosts";
 
-    # The TOML configuration. It contains no secret values, only paths
-    # to files that contain them, so it is rendered straight into the
-    # (world readable) nix store; wire up sops-nix, agenix, ... for the
-    # key files themselves.
-    settings = {
-      backup = {
-        keep = 10;
-        timeout = "60s";
-        show_sensitive = true;
+    # Global [backup] section.
+    backup = {
+      keep = 10;
+      timeout = "60s";
+      showSensitive = true;
+    };
+
+    # Keyed by router name; the name becomes part of the backup
+    # filenames. outputDir defaults to /var/lib/mktik-bkp/<name>.
+    routers = {
+      home-rbx = {
+        host = "192.168.88.1";
+        user = "backup";
+        keySource = "/run/secrets/mktik-bkp/home-rbx";
       };
-      routers = [
-        {
-          name = "home-rbx";
-          host = "192.168.88.1";
-          user = "backup";
-          output_dir = "/var/lib/mktik-bkp/home-rbx";
-          ssh_key_file = "/run/secrets/mktik-bkp/home-rbx";
-        }
-        {
-          name = "cabin-hex";
-          host = "10.10.0.2:22";
-          user = "backup";
-          output_dir = "/mnt/nas/backups/cabin-hex";
-          ssh_key_file = "/run/secrets/mktik-bkp/cabin-hex";
-          show_sensitive = false;
-        }
-      ];
+      cabin-hex = {
+        host = "10.10.0.2:22";
+        user = "backup";
+        outputDir = "/mnt/nas/backups/cabin-hex";
+        keySource = "/run/secrets/mktik-bkp/cabin-hex";
+        showSensitive = false;  # per-router override of backup.showSensitive
+        # keep = 5;             # per-router override of backup.keep
+        # passphraseSource = "/run/secrets/mktik-bkp/cabin-hex.pass";
+      };
     };
   };
 }
@@ -285,30 +285,27 @@ service, the timer and the sandboxing for you:
 
 The module:
 
-- renders the TOML with `pkgs.formats.toml` and runs
-  `mktik-bkp -c <rendered>`, or your own file via
+- renders the TOML with `pkgs.formats.toml` from the typed options and
+  runs `mktik-bkp -c <rendered>`, or your own file via
   `services.mktik-bkp.configFile`;
-- passes each router's `ssh_key_file` and `passphrase_file` to the
-  unit with systemd's `LoadCredential`, and rewrites the rendered
-  config to point at `/run/credentials/mktik-bkp.service/` — so the
-  secret files may be `0400` and owned by `root`, exactly how
-  sops-nix and agenix render them by default;
-- does the same for `services.mktik-bkp.knownHostsFile`: set it to the
-  path of your sops-nix/agenix-rendered known_hosts file and it is
-  exposed as the `known-hosts` credential, with
-  `backup.known_hosts` pointed at the credential path. Use it instead
-  of `settings.backup.known_hosts` whenever the file is a secret (the
-  two are mutually exclusive — a `DynamicUser` service could not read
-  a `0400 root` sops secret from `/run/secrets` directly);
+- passes each router's `keySource` and `passphraseSource` to the unit
+  with systemd's `LoadCredential`, and renders the config to point at
+  `/run/credentials/mktik-bkp.service/` — so the secret files may be
+  `0400` and owned by `root`, exactly how sops-nix and agenix render
+  them by default. Never pass secret paths through the config itself:
+  the credential options are the only way a `DynamicUser` service can
+  read them;
+- loads `services.mktik-bkp.knownHostsFile` as the `known-hosts`
+  credential the same way;
 - runs the service as a `DynamicUser` with `StateDirectory = mktik-bkp`
   and the same hardening block as `packaging/mktik-bkp.service`;
-- derives `ReadWritePaths` from the routers' `output_dir`s — output
+- derives `ReadWritePaths` from the routers' `outputDir`s — output
   directories outside `/var/lib/mktik-bkp` must have their parent
   directories pre-created with suitable permissions, since the
   sandboxed service cannot create them;
-- validates the rendered configuration at every rebuild: structural
-  errors (missing fields, duplicate names or output dirs, empty router
-  list) fail at evaluation time, and `system.checks` runs
+- validates the configuration at every rebuild: schema violations
+  (bad router names, duplicate output dirs, empty router list) fail at
+  evaluation time, and `system.checks` runs
   `mktik-bkp config-validate` — a side-effect-free pass that touches
   no secret file and no network — so even a bad `timeout` or
   `keep` fails the rebuild with the tool's own error message.
