@@ -117,7 +117,7 @@ the router side, not just on the backup host:
    `local`, `reboot` or `policy`:
 
    ```
-   /user group add name=bkp-group policies=read,ssh
+   /user group add name=bkp-group policy=read,ssh
    /user add name=bkp group=bkp-group
    ```
 
