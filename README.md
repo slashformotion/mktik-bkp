@@ -164,6 +164,37 @@ Note that `ReadWritePaths=` in `mktik-bkp.service` must cover every
 `output_dir` from the config (the example ships with the parent
 `/var/lib/mktik-bkp`).
 
+### Secrets from sops-nix / agenix under `DynamicUser`
+
+With `DynamicUser=yes` the process runs as a transient UID, and secret
+managers expose their files as `root:root 0400` — so
+`permission denied` on `parsing known_hosts` (exit code 1) means the
+service user cannot read the file, not that the tool misbehaved. Two
+ways out:
+
+- **`LoadCredential=`** (preferred): have PID1 (root) pass the secret
+  to the unit, so no shared group is needed:
+
+  ```nix
+  systemd.services.mktik-bkp.serviceConfig.LoadCredential = [
+    "known_hosts:/run/secrets/mikrotik/rb5001/known_hosts"
+    "ssh_key:/run/secrets/mikrotik/rb5001/ssh_key"
+  ];
+  ```
+
+  Then reference the credential path in the config:
+  `known_hosts = "/run/credentials/mktik-bkp.service/known_hosts"` and
+  likewise `ssh_key_file`.
+
+- **Group + `SupplementaryGroups=`**: give the secret a group
+  (`group = "mktik-bkp"; mode = "0440";` for sops-nix) and add
+  `SupplementaryGroups = [ "mktik-bkp" ];` to the unit — the commented
+  hint at the bottom of `packaging/mktik-bkp.service`.
+
+Whatever you choose, fix **every** secret the config references:
+`known_hosts` is checked first, but the SSH key fails the same way
+right after.
+
 ## Development
 
 ```sh
