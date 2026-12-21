@@ -49,6 +49,58 @@ func CheckKnownHosts(files []string) error {
 	return nil
 }
 
+// KnownHostEntry describes a single entry of a known_hosts file.
+type KnownHostEntry struct {
+	// File is the path of the known_hosts file the entry came from.
+	File string
+	// Line is the 1-based line number within that file.
+	Line int
+	// Marker is the entry's marker, e.g. "@cert-authority", or empty
+	// for a regular entry.
+	Marker string
+	// Hosts is the comma-separated list of host patterns the entry
+	// applies to. Hashed patterns (from "ssh-keyscan -H") appear in
+	// their raw "|1|salt|hash" form: they cannot be reversed.
+	Hosts string
+	// KeyType is the SSH key type, e.g. "ssh-ed25519".
+	KeyType string
+	// Fingerprint is the SHA-256 fingerprint of the key.
+	Fingerprint string
+}
+
+// ListKnownHosts parses the given known_hosts files and returns every
+// entry found, in file order. Malformed lines are an error: the files
+// are the same ones CheckKnownHosts validates, so a run that passed
+// that check never fails here.
+func ListKnownHosts(files []string) ([]KnownHostEntry, error) {
+	var out []KnownHostEntry
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return nil, fmt.Errorf("reading known_hosts %s: %w", f, err)
+		}
+		for i, line := range strings.Split(string(b), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			marker, hosts, pubKey, _, _, err := ssh.ParseKnownHosts([]byte(line))
+			if err != nil {
+				return nil, fmt.Errorf("known_hosts %s line %d: %w", f, i+1, err)
+			}
+			out = append(out, KnownHostEntry{
+				File:        f,
+				Line:        i + 1,
+				Marker:      marker,
+				Hosts:       strings.Join(hosts, ","),
+				KeyType:     pubKey.Type(),
+				Fingerprint: ssh.FingerprintSHA256(pubKey),
+			})
+		}
+	}
+	return out, nil
+}
+
 // Export connects to the router, runs the export command and returns
 // the raw configuration text.
 func (c *Client) Export() ([]byte, error) {

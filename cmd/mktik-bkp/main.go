@@ -76,9 +76,33 @@ func run() int {
 	)
 
 	// Fail fast on host key verification before touching any router.
-	if err := sshclient.CheckKnownHosts(cfg.KnownHostsFiles()); err != nil {
+	knownHostsFiles := cfg.KnownHostsFiles()
+	if err := sshclient.CheckKnownHosts(knownHostsFiles); err != nil {
 		logger.Error("configuration error", "err", err)
 		return exitConfigError
+	}
+
+	// Show which host keys are trusted before using them, so a
+	// "knownhosts: key is unknown" failure can be diagnosed with -v.
+	// Only logged at debug level to keep normal runs quiet.
+	entries, err := sshclient.ListKnownHosts(knownHostsFiles)
+	if err != nil {
+		logger.Error("configuration error", "err", err)
+		return exitConfigError
+	}
+	logger.Debug("known_hosts",
+		"files", knownHostsFiles,
+		"entries", len(entries),
+	)
+	for _, e := range entries {
+		logger.Debug("known host",
+			"file", e.File,
+			"line", e.Line,
+			"hosts", e.Hosts,
+			"type", e.KeyType,
+			"fingerprint", e.Fingerprint,
+			"marker", e.Marker,
+		)
 	}
 
 	failed := 0
