@@ -58,7 +58,7 @@ jobs:
         run: (cd dist && sha256sum * > sha256sums.txt) && cat dist/sha256sums.txt
 
       - name: Create release
-        uses: softprops/action-gh-release@v3.1.0
+        uses: softprops/action-gh-release@v3.1.1
         with:
           files: dist/*
           generate_release_notes: true
